@@ -25,7 +25,7 @@ const shared = {
   // The host provides this module; bundling it would break the extension.
   deps: {
     neverBundle: ['vscode'],
-    alwaysBundle: ['fflate', 'fflate/browser'],
+    alwaysBundle: ['fflate', 'fflate/browser', 'markdown-it'],
   },
 };
 

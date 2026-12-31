@@ -52,6 +52,8 @@
     "@vscode/test-electron": "^4.0.0",
     "@vscode/test-web": "^0.0.81",
     "@wooorm/starry-night": "^3.12.0",
+    "markdown-it": "^15.3.0",
+    "playwright": "^1.66.1",
     "tsdown": "^0.23.13",
     "vite-plus": "^1.12.0",
     "vitest": "^5.1.2",
@@ -59,7 +61,8 @@
     "vscode-languageserver": "^11.0.2",
     "vscode-languageserver-textdocument": "^1.0.16",
     "vscode-oniguruma": "^2.0.1",
-    "vscode-textmate": "^9.4.1"
+    "vscode-textmate": "^9.4.1",
+    "vscode-uri": "^3.2.0"
   },
   "overrides": {
     "diff": "^10.0.1",
@@ -250,11 +253,13 @@
           "type": "string",
           "enum": [
             "text",
-            "html"
+            "html",
+            "markdown"
           ],
           "enumDescriptions": [
             "%config.details.noteFormat.enumDescriptions.text%",
-            "%config.details.noteFormat.enumDescriptions.html%"
+            "%config.details.noteFormat.enumDescriptions.html%",
+            "%config.details.noteFormat.enumDescriptions.markdown%"
           ],
           "default": "text",
           "markdownDescription": "%config.details.noteFormat.markdownDescription%"

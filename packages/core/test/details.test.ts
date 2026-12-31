@@ -416,6 +416,106 @@ describe('a source citation', () => {
   });
 });
 
+describe('shared note formats', () => {
+  const input = [
+    '0 HEAD',
+    '1 GEDC',
+    '2 VERS 7.0',
+    '1 SUBM @U1@',
+    '1 SNOTE @N1@',
+    '1 SNOTE @N2@',
+    '0 @U1@ SUBM',
+    '1 NAME Alice Archivist',
+    '1 SNOTE @N1@',
+    '1 SNOTE @N2@',
+    '0 @I1@ INDI',
+    '1 SNOTE @N1@',
+    '1 SNOTE @N2@',
+    '0 @N1@ SNOTE <p>Literal markup</p>',
+    '1 MIME text/plain',
+    '0 @N2@ SNOTE Markup without a recognized tag &amp; an entity',
+    '1 MIME text/html',
+    '0 TRLR',
+  ];
+  const analysis = analyze(bytes(input.join('\n')));
+  const personNotes = recordDetails(analysis, 'I1')?.sections.find((s) => s.title === 'Notes');
+  const fileNotes = documentDetails(analysis).sections.find((s) => s.title === 'Notes');
+
+  it.each([
+    ['record', personNotes?.fields, 11],
+    ['submitter', fileNotes?.fields.filter((f) => f.label === 'Submitter note'), 8],
+    ['header', fileNotes?.fields.filter((f) => f.label === 'File note'), 4],
+  ] as const)(
+    'uses the shared note MIME for the %s and keeps the reference line',
+    (_, notes, line) => {
+      expect(notes).toHaveLength(2);
+      expect(notes?.[0]).toMatchObject({ value: '<p>Literal markup</p>', line });
+      expect(notes?.[0]?.html).toBeUndefined();
+      expect(notes?.[1]).toMatchObject({
+        value: 'Markup without a recognized tag &amp; an entity',
+        html: true,
+        line: line + 1,
+      });
+    },
+  );
+});
+
+describe('freeform details', () => {
+  const fullNote = 'Transcribed text. '.repeat(500);
+  const analysis = analyze(
+    bytes(
+      [
+        '0 HEAD',
+        '1 GEDC',
+        '2 VERS 7.0',
+        '0 @I1@ INDI',
+        '1 NAME Alice /Smith/',
+        '1 DATE 1 JAN 1900',
+        '1 OCCU Archivist',
+        '1 REFN I-123',
+        '1 DSCR Brown eyes',
+        '2 DATE 1 JAN 1900',
+        '1 _DESC Single-line description',
+        '1 SNOTE @N1@',
+        '1 SOUR @S1@',
+        '2 PAGE 14',
+        '2 DATA',
+        '3 TEXT Quoted words',
+        '1 OBJE @M1@',
+        '0 @M1@ OBJE',
+        '1 FILE portrait.jpg',
+        '0 @S1@ SOUR',
+        '1 TITL Census',
+        '1 TEXT Source transcription',
+        '0 @N1@ SNOTE ' + fullNote,
+        '0 TRLR',
+      ].join('\n'),
+    ),
+  );
+
+  it('marks prose fields and keeps structured fields out of the format controls', () => {
+    const details = recordDetails(analysis, 'I1')!;
+    const all = details.sections.flatMap((s) => s.fields);
+    expect(all.flatMap((f) => f.prose ?? [])).toEqual([
+      'Brown eyes',
+      'Single-line description',
+      fullNote,
+      'Quoted words',
+    ]);
+    expect(all.find((f) => f.prose === 'Brown eyes')?.value).toBe('Brown eyes · 1 January 1900');
+    expect(all.find((f) => f.prose === fullNote)?.value).toHaveLength(8_002);
+  });
+
+  it('offers the complete payload when selecting a shared note or source record', () => {
+    const shared = recordDetails(analysis, 'N1')!;
+    const source = recordDetails(analysis, 'S1')!;
+    expect(shared.sections.flatMap((s) => s.fields).find((f) => f.prose)?.prose).toBe(fullNote);
+    expect(source.sections.flatMap((s) => s.fields).find((f) => f.prose)?.prose).toBe(
+      'Source transcription',
+    );
+  });
+});
+
 describe('markup that reached the file escaped', () => {
   it('counts how many times, so a panel can decode exactly that far', () => {
     expect(escapeDepth('<p>Plain markup</p>')).toBe(0);

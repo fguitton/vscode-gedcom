@@ -19,9 +19,11 @@ import {
   webUrl,
   type Details,
 } from '@vscode-gedcom/core';
+import MarkdownIt from 'markdown-it';
 import {
   commands,
   env,
+  languages,
   Range,
   Selection as EditorSelection,
   TextEditorRevealType,
@@ -38,7 +40,7 @@ import {
 
 import { analysisOf } from './analysis.ts';
 import { parseGdzUri, toGdzUri } from './gdz-fs.ts';
-import { getClientBundle } from './l10n.ts';
+import { getClientBundle, t } from './l10n.ts';
 import { contentSecurityPolicy } from './policy.ts';
 import { SelectionStore, subjectEditor } from './selection.ts';
 
@@ -47,26 +49,41 @@ export const DETAILS_VIEW_ID = 'gedcom.details';
 /** The setting that governs whether the panel fetches anything from the network. */
 const PREVIEWS = 'gedcom.details.imagePreviews';
 
-/** The setting that chooses how a note carrying markup is shown to begin with. */
+/** The default panel format for freeform text. */
 const NOTE_FORMAT = 'gedcom.details.noteFormat';
 
-type NoteFormat = 'text' | 'html';
+type NoteFormat = 'text' | 'html' | 'markdown';
+
+const markdown = new MarkdownIt('commonmark', { html: false });
+markdown.validateLink = webUrl;
+markdown.renderer.rules.image = (tokens, index, options, context, renderer) =>
+  markdown.utils.escapeHtml(
+    renderer.renderInlineAsText(tokens[index]?.children ?? [], options, context),
+  );
 
 type PanelMessage =
   | { readonly type: 'previewLoaded' }
   | { readonly type: 'ready' }
   | { readonly type: 'reveal'; readonly line: number }
   | { readonly type: 'open'; readonly url: string }
-  | { readonly type: 'format'; readonly value: NoteFormat };
+  | { readonly type: 'format'; readonly value: NoteFormat }
+  | {
+      readonly type: 'editorLanguage';
+      readonly revision: number;
+      readonly section: number;
+      readonly field: number;
+    };
 
 function previewsEnabled(): boolean {
   return workspace.getConfiguration().get<boolean>(PREVIEWS, true);
 }
 
+function noteFormat(value: unknown): NoteFormat {
+  return value === 'html' || value === 'markdown' ? value : 'text';
+}
+
 function configuredFormat(): NoteFormat {
-  return workspace.getConfiguration().get<NoteFormat>(NOTE_FORMAT, 'text') === 'html'
-    ? 'html'
-    : 'text';
+  return noteFormat(workspace.getConfiguration().get(NOTE_FORMAT));
 }
 
 function resolveResourceUri(webview: Webview, baseDocUri: Uri, rawPath: string): string {
@@ -96,14 +113,15 @@ export class GedcomDetailsViewProvider implements WebviewViewProvider {
   private readonly selection: SelectionStore;
   private readonly subscriptions: Disposable[] = [];
   /**
-   * How the reader last chose to see a note carrying markup.
+   * How the reader last chose to see freeform text.
    *
    * Held here rather than in the panel because the panel is thrown away whenever
    * it is hidden, and rather than in settings because it is a way of looking at
    * the record in front of you, not a preference about GEDCOM files in general.
    * The setting decides where the session starts; this decides where it went.
    */
-  private format: NoteFormat = configuredFormat();
+  private defaultFormat = configuredFormat();
+  private format = this.defaultFormat;
 
   constructor(selection: SelectionStore) {
     this.selection = selection;
@@ -111,13 +129,19 @@ export class GedcomDetailsViewProvider implements WebviewViewProvider {
 
   resolveWebviewView(view: WebviewView, _context: unknown, _token: CancellationToken): void {
     this.view = view;
+    const currentFormat = configuredFormat();
+    if (currentFormat !== this.defaultFormat) this.format = this.defaultFormat = currentFormat;
     view.webview.options = {
       enableScripts: true,
       localResourceRoots: workspace.workspaceFolders
         ? workspace.workspaceFolders.map((f) => f.uri)
         : undefined,
     };
-    view.webview.html = shell(previewsEnabled(), getClientBundle(), view.webview.cspSource);
+    view.webview.html = shell(
+      previewsEnabled(),
+      getClientBundle(env.language),
+      view.webview.cspSource,
+    );
 
     view.webview.onDidReceiveMessage((message: PanelMessage) => {
       if (message.type === 'ready') this.refresh();
@@ -125,9 +149,9 @@ export class GedcomDetailsViewProvider implements WebviewViewProvider {
       else if (message.type === 'reveal') void this.reveal(message.line);
       else if (message.type === 'open') void this.open(message.url);
       else if (message.type === 'format') {
-        this.format = message.value === 'html' ? 'html' : 'text';
+        this.format = noteFormat(message.value);
         this.refresh();
-      }
+      } else if (message.type === 'editorLanguage') void this.openProse(message);
     });
 
     view.onDidChangeVisibility(() => {
@@ -140,16 +164,23 @@ export class GedcomDetailsViewProvider implements WebviewViewProvider {
     // the setting exists to prevent.
     this.subscriptions.push(
       workspace.onDidChangeConfiguration((event) => {
-        if (!event.affectsConfiguration(PREVIEWS)) return;
-        view.webview.html = shell(previewsEnabled(), getClientBundle(), view.webview.cspSource);
-        this.refresh();
+        const updatePreviews = event.affectsConfiguration(PREVIEWS);
+        const updateFormat = event.affectsConfiguration(NOTE_FORMAT);
+        if (updatePreviews)
+          view.webview.html = shell(
+            previewsEnabled(),
+            getClientBundle(env.language),
+            view.webview.cspSource,
+          );
+        if (updateFormat) this.format = this.defaultFormat = configuredFormat();
+        if (updatePreviews || updateFormat) this.refresh();
       }),
     );
 
     view.onDidDispose(() => {
       if (this.view === view) {
         this.view = undefined;
-        this.lastShown = undefined;
+        this.lastDetails = undefined;
       }
       for (const subscription of this.subscriptions) subscription.dispose();
       this.subscriptions.length = 0;
@@ -166,12 +197,12 @@ export class GedcomDetailsViewProvider implements WebviewViewProvider {
    * looks exactly like one that never filled.
    */
   get showing(): string | undefined {
-    return this.lastShown;
+    return this.lastDetails?.title;
   }
 
   private revision = 0;
   previewLoaded = false;
-  private lastShown: string | undefined;
+  private lastDetails: Details | undefined;
 
   refresh(): void {
     void this.render();
@@ -196,7 +227,7 @@ export class GedcomDetailsViewProvider implements WebviewViewProvider {
 
     if (!document || (document.languageId !== 'gedcom' && !isGedcomX(document.getText()))) {
       this.uri = undefined;
-      this.lastShown = undefined;
+      this.lastDetails = undefined;
       void this.view.webview.postMessage({ type: 'empty' });
       return;
     }
@@ -275,11 +306,19 @@ export class GedcomDetailsViewProvider implements WebviewViewProvider {
       }
     }
 
-    const resolvedDetails: Details = {
+    const format = this.format;
+    const resolvedDetails = {
       ...details,
       sections: details.sections.map((section) => ({
         ...section,
-        fields: section.fields.map((field) => {
+        fields: section.fields.map(({ prose, ...field }) => {
+          if (prose !== undefined) {
+            return {
+              ...field,
+              freeform: true,
+              ...(format === 'markdown' ? { markdown: markdown.render(field.value) } : {}),
+            };
+          }
           if (!field.url) return field;
           return {
             ...field,
@@ -290,14 +329,36 @@ export class GedcomDetailsViewProvider implements WebviewViewProvider {
       })),
     };
 
-    this.lastShown = resolvedDetails.title;
+    this.lastDetails = details;
     void this.view.webview.postMessage({
       type: 'details',
       details: resolvedDetails,
-      format: this.format,
+      format,
+      revision,
       showFileLink: !isDocumentActive,
       fileName,
     });
+  }
+
+  private async openProse(
+    message: Extract<PanelMessage, { type: 'editorLanguage' }>,
+  ): Promise<void> {
+    const { revision, section, field } = message;
+    if (revision !== this.revision || !Number.isInteger(section) || !Number.isInteger(field))
+      return;
+
+    const content = this.lastDetails?.sections[section]?.fields[field]?.prose;
+    if (content === undefined) return;
+
+    const installed = await languages.getLanguages();
+    const language = await window.showQuickPick([...installed].sort(), {
+      title: t('Open in Editor as…'),
+      placeHolder: t('Choose an installed language for a new untitled editor'),
+    });
+    if (!language) return;
+
+    const document = await workspace.openTextDocument({ language, content });
+    await window.showTextDocument(document);
   }
 
   /**
@@ -472,9 +533,10 @@ function shell(previews: boolean, bundle: Record<string, string> = {}, cspSource
   .block.clickable pre { cursor: pointer; }
   .block.clickable pre:hover { border-color: var(--vscode-focusBorder); }
   .block pre:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
-  /* The switch between the characters in the file and the markup they spell. */
+  /* Format controls can wrap when the Details panel is narrow. */
   .switch {
     display: flex;
+    flex-wrap: wrap;
     justify-content: flex-end;
     gap: .25rem;
     margin-bottom: .2rem;
@@ -652,7 +714,7 @@ function shell(previews: boolean, bundle: Record<string, string> = {}, cspSource
 
   // Notify extension host that webview script has loaded and is ready to draw
   vscode.postMessage({ type: 'ready' });
-  /** Text or markup, for the whole panel. Replaced by every details message. */
+  /** Preferred format for the whole panel. Replaced by every details message. */
   let format = 'text';
 
   /** Bare http(s) URLs, stopping before punctuation that ends a sentence. */
@@ -714,7 +776,7 @@ function shell(previews: boolean, bundle: Record<string, string> = {}, cspSource
   const ALLOWED = {
     A: ['href'], ABBR: [], B: [], BLOCKQUOTE: [], BR: [], CODE: [], DD: [], DIV: [], DL: [],
     DT: [], EM: [], H1: [], H2: [], H3: [], H4: [], H5: [], H6: [], HR: [], I: [], LI: [],
-    OL: [], P: [], PRE: [], SMALL: [], SPAN: [], STRONG: [], SUB: [], SUP: [], TABLE: [],
+    OL: ['start'], P: [], PRE: [], SMALL: [], SPAN: [], STRONG: [], SUB: [], SUP: [], TABLE: [],
     TBODY: [], TD: [], TH: [], THEAD: [], TR: [], U: [], UL: [],
   };
 
@@ -755,14 +817,14 @@ function shell(previews: boolean, bundle: Record<string, string> = {}, cspSource
       // Built by name from the allowlist rather than cloned, so no attribute,
       // event handler or property of the original can ride along. An onclick, an
       // onerror or a style is not stripped — it is simply never copied, because
-      // the only attributes on the copy are the ones named here, and the only
-      // one named anywhere is href.
+      // the only attributes on the copy are the ones named here.
       const copy = document.createElement(tag);
       for (const name of permitted) {
         const value = child.getAttribute(name);
         if (value === null) continue;
         // Only the web, and only on a link: everything else is dropped outright.
         if (name === 'href' && !/^https?:\\/\\//i.test(value.trim())) continue;
+        if (name === 'start' && !/^-?\\d+$/.test(value)) continue;
         copy.setAttribute(name, value);
       }
 
@@ -808,10 +870,13 @@ function shell(previews: boolean, bundle: Record<string, string> = {}, cspSource
     let source = text;
     for (let i = 0; i < (depth ?? 0); i += 1) source = decodeOnce(source);
 
-    const parsed = new DOMParser().parseFromString(source, 'text/html');
+    // Template contents stay inert until inserted. Only the sanitized copy is
+    // inserted, so a note cannot initiate an image or frame request.
+    const template = document.createElement('template');
+    template.innerHTML = source;
     const holder = document.createElement('div');
     holder.className = 'rendered';
-    sanitize(parsed.body, holder);
+    sanitize(template.content, holder);
     return holder;
   }
 
@@ -837,32 +902,34 @@ function shell(previews: boolean, bundle: Record<string, string> = {}, cspSource
   }
 
 
-  /**
-   * The two-way switch shown above a note that holds markup.
-   *
-   * Choosing sends the choice to the extension, which holds it for the session
-   * and asks for a redraw — so every note in the panel switches together, and
-   * the choice survives the panel being hidden and rebuilt.
-   */
-  function chooser() {
+  /** The extension holds the format and redraws the panel when it changes. */
+  function chooser(field, openInEditor) {
     const bar = document.createElement('div');
     bar.className = 'switch';
+    const selected = format === 'html' && !field.html ? 'text' : format;
+    const choices = [['text', t('Text'), t('Show the characters the file contains')]];
+    if (field.html) choices.push(['html', t('HTML'), t('Render the markup, sanitised')]);
+    choices.push(['markdown', t('Markdown'), t('Render Markdown in the Details panel')]);
 
-    for (const [value, label, title] of [
-      ['text', t('Text'), t('Show the characters the file contains')],
-      ['html', t('HTML'), t('Render the markup, sanitised')],
-    ]) {
+    for (const [value, label, title] of choices) {
       const button = document.createElement('button');
       button.type = 'button';
       button.textContent = label;
       button.title = title;
-      button.setAttribute('aria-pressed', String(format === value));
+      button.setAttribute('aria-pressed', String(selected === value));
       button.addEventListener('click', (event) => {
         event.stopPropagation();
         vscode.postMessage({ type: 'format', value });
       });
       bar.appendChild(button);
     }
+
+    const editor = document.createElement('button');
+    editor.type = 'button';
+    editor.textContent = t('Open in Editor as…');
+    editor.title = t('Choose an installed language for a new untitled editor');
+    editor.addEventListener('click', openInEditor);
+    bar.appendChild(editor);
 
     return bar;
   }
@@ -968,13 +1035,13 @@ function shell(previews: boolean, bundle: Record<string, string> = {}, cspSource
       return;
     }
 
-    for (const section of details.sections) {
+    for (const [sectionIndex, section] of details.sections.entries()) {
       const heading = document.createElement('h2');
       heading.textContent = section.title;
       sections.appendChild(heading);
 
       const list = document.createElement('dl');
-      for (const field of section.fields) {
+      for (const [fieldIndex, field] of section.fields.entries()) {
         const clickable = field.line !== undefined;
         const go = () => vscode.postMessage({ type: 'reveal', line: field.line });
 
@@ -985,13 +1052,14 @@ function shell(previews: boolean, bundle: Record<string, string> = {}, cspSource
           element.title = t('Show this line in the editor');
           element.addEventListener('click', go);
           element.addEventListener('keydown', (event) => {
+            if (event.target !== element) return;
             if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); go(); }
           });
         };
 
         // Multi-line text gets the width of the panel and keeps its own breaks;
         // squeezed into the value column it is unreadable.
-        if (field.block || field.html) {
+        if (field.block || field.freeform) {
           const wrapper = document.createElement('div');
           wrapper.className = 'block' + (clickable ? ' clickable' : '');
 
@@ -1000,26 +1068,21 @@ function shell(previews: boolean, bundle: Record<string, string> = {}, cspSource
           name.textContent = field.label;
           wrapper.appendChild(name);
 
-          // Only where there is markup to render. Offering the choice on an
-          // address would be offering to render something that is not there.
-          if (field.html) wrapper.appendChild(chooser());
+          if (field.freeform) {
+            wrapper.appendChild(chooser(field, () => vscode.postMessage({
+              type: 'editorLanguage', revision: message.revision, section: sectionIndex, field: fieldIndex,
+            })));
+          }
 
-          const show = () => {
-            const previous = wrapper.querySelector('pre, .rendered');
-            const body =
-              field.html && format === 'html'
-                ? rendered(field.value, field.escapeDepth)
-                : (() => {
-                    const pre = document.createElement('pre');
-                    pre.replaceChildren(linkified(field.value));
-                    return pre;
-                  })();
-            activate(body);
-            if (previous) previous.replaceWith(body);
-            else wrapper.appendChild(body);
-          };
-
-          show();
+          let body;
+          if (field.markdown !== undefined) body = rendered(field.markdown);
+          else if (field.html && format === 'html') body = rendered(field.value, field.escapeDepth);
+          else {
+            body = document.createElement('pre');
+            body.appendChild(linkified(field.value));
+          }
+          activate(body);
+          wrapper.appendChild(body);
           list.appendChild(wrapper);
           continue;
         }
@@ -1055,7 +1118,7 @@ function shell(previews: boolean, bundle: Record<string, string> = {}, cspSource
     if (message.type === 'details') {
       // The extension owns the choice, so a rebuilt panel is handed it back
       // rather than starting again from the setting.
-      format = message.format === 'html' ? 'html' : 'text';
+      format = message.format;
       render(message);
     } else if (message.type === 'empty') {
       content.hidden = true;

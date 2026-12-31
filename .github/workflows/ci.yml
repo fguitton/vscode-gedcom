@@ -21,6 +21,9 @@ jobs:
 
       - run: npm ci
 
+      - name: Install Chromium for the Details panel and web extension tests
+        run: npx playwright install --with-deps chromium
+
       # Both generated artifacts are committed. The grammar because GitHub
       # Linguist reads it straight from this repository and runs no build step;
       # the spec model because packages/core must run in a browser worker, where
@@ -61,7 +64,6 @@ jobs:
       # This is where a bundle that cannot be loaded at all shows up.
       - name: Integration tests in the web extension host
         run: |
-          npx playwright install --with-deps chromium
           npx vscode-test-web --browser=chromium --headless --quality=stable \
             --extensionDevelopmentPath=. \
             --extensionTestsPath=./dist/web-tests/index.cjs \

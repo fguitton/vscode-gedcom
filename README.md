@@ -74,6 +74,12 @@ Inspect a person's life journey in the **Details Panel** with an interactive ver
 - **Multimedia Image Previews:** Renders high-quality thumbnail previews for attached photographs and records — supporting remote `https://` URLs as well as local relative and absolute paths (`portrait.jpg`, `portrait.png`, `C:\...`, `file://` URIs).
 - **Click to Navigate:** Clicking any milestone jumps directly to the corresponding line in the editor.
 
+### Read Notes and Transcriptions in the Details Panel
+
+Notes, source transcriptions, and freeform descriptions start as **Text**. Choose **Markdown** to render CommonMark or **HTML** when the field contains recognized HTML. Previews render formatting and HTTP or HTTPS links, with remote resources omitted.
+
+Choose **Open in Editor as…** on a freeform field to select an installed VS Code language and open the complete text in a new untitled editor with that language's syntax highlighting. The original GEDCOM file stays untouched.
+
 ---
 
 ## ⚡ Language Intelligence & Verification
@@ -149,6 +155,7 @@ One-click Code Actions (`Ctrl+.` / 💡) to resolve errors, synthesize missing r
 | `gedcom.inlayHints.ages`         | `true`  | Show subject ages next to dated events based on their birth record.                           |
 | `gedcom.codeLens.enabled`        | `true`  | Show record headers, relation summaries, and quick navigation links above records.            |
 | `gedcom.details.imagePreviews`   | `true`  | Render thumbnail previews for remote `https` URLs and local image paths in the Details Panel. |
+| `gedcom.details.noteFormat`      | `text`  | Default format for freeform text in Details. Choose `text`, `html`, or `markdown`.            |
 | `gedcom.virtualIndent.enabled`   | `false` | Visually indent lines in the editor based on GEDCOM level numbers without modifying the file. |
 | `gedcom.virtualIndent.width`     | `2`     | Number of visual columns indented per level.                                                  |
 

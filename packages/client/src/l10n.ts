@@ -40,6 +40,11 @@ const FR_BUNDLE: Record<string, string> = {
   'Show the characters the file contains': 'Afficher les caractères bruts du fichier',
   HTML: 'HTML',
   'Render the markup, sanitised': 'Rendre le balisage HTML (sécurisé)',
+  Markdown: 'Markdown',
+  'Render Markdown in the Details panel': 'Afficher le Markdown dans le panneau Détails',
+  'Open in Editor as…': 'Ouvrir dans l’éditeur en tant que…',
+  'Choose an installed language for a new untitled editor':
+    'Choisir un langage installé pour un nouveau document sans titre',
   'Switch to {0} in editor': "Basculer vers {0} dans l'éditeur",
   'This file': 'Ce fichier',
   'Direction of branch traversal / View mode': 'Sens de parcours des branches / Mode de vue',

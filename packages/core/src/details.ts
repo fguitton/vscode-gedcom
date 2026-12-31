@@ -29,6 +29,8 @@ import { asPointer } from './xref.ts';
 export interface DetailField {
   readonly label: string;
   readonly value: string;
+  /** Complete freeform payload for opening in an editor, when this field is prose. */
+  readonly prose?: string;
   /**
    * The value is text written across `CONT` lines and its line breaks are part
    * of it. A panel should render it verbatim rather than as a labelled value —
@@ -102,6 +104,9 @@ const DRAWN_BY_THE_GRAPH = new Set(['FAMS', 'FAMC', 'HUSB', 'WIFE', 'CHIL']);
 /** Structures given a section of their own rather than listed as facts. */
 const OWN_SECTION = new Set(['NOTE', 'SNOTE', 'SOUR', 'OBJE', 'REFN', 'UID', 'EXID', 'RIN', 'AFN']);
 
+/** Text whose format is up to the writer, rather than a name, date, or identifier. */
+const PROSE_TAGS = new Set(['COMM', 'DSCR', 'TEXT', '_COMM', '_DESC']);
+
 const firstLine = (text: string, max = 200): string => {
   const line = text.split('\n')[0]!.trim();
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
@@ -120,10 +125,10 @@ const firstLine = (text: string, max = 200): string => {
  */
 const MAX_BLOCK = 8_000;
 
-const wholeText = (text: string): string => {
-  const trimmed = text.replace(/[ \t]+$/gm, '').trim();
-  return trimmed.length > MAX_BLOCK ? `${trimmed.slice(0, MAX_BLOCK)}\n…` : trimmed;
-};
+const boundedText = (text: string): string =>
+  text.length > MAX_BLOCK ? `${text.slice(0, MAX_BLOCK)}\n…` : text;
+
+const wholeText = (text: string): string => boundedText(text.replace(/[ \t]+$/gm, '').trim());
 
 /** True when the text's own line breaks are worth preserving on screen. */
 const isBlock = (text: string): boolean => text.includes('\n');
@@ -356,11 +361,11 @@ function personalName(
 const MARKUP =
   /<(p|br|b|i|em|strong|u|ul|ol|li|a|h[1-6]|div|span|blockquote|pre|code|table)\b[^>]*>/i;
 
-function looksLikeMarkup(structure: Structure, text: string): boolean {
+function looksLikeMarkup(structure: Structure, text: string, depth: number): boolean {
   const mime = child(structure, 'MIME')?.payload?.trim().toLowerCase();
   if (mime) return mime === 'text/html';
 
-  return MARKUP.test(text) || escapeDepth(text) > 0;
+  return MARKUP.test(text) || depth > 0;
 }
 
 /**
@@ -415,14 +420,37 @@ function decodeEntitiesOnce(text: string): string {
   return text.replace(/&(lt|gt|quot|apos|amp|#39);/g, (match) => ENTITIES[match] ?? match);
 }
 
-/** Note text, whether written inline or pointed at. */
-function noteText(analysis: Analysis, structure: Structure): string | undefined {
+function proseField(
+  structure: Structure,
+  label: string,
+  line = structure.span.line,
+): DetailField | undefined {
+  const prose = structure.payload;
+  if (!prose?.trim()) return undefined;
+
+  const text = boundedText(prose);
+  const depth = escapeDepth(text);
+  return {
+    label,
+    value: text,
+    prose,
+    block: isBlock(text),
+    ...(looksLikeMarkup(structure, text, depth) ? { html: true } : {}),
+    ...(depth > 0 ? { escapeDepth: depth } : {}),
+    line,
+  };
+}
+
+/** Read text and MIME from the same note, and navigate to the original reference. */
+function noteField(
+  analysis: Analysis,
+  structure: Structure,
+  label: string,
+): DetailField | undefined {
   const pointer = asPointer(structure);
-  if (pointer !== null && pointer !== 'VOID') {
-    const target = analysis.xrefs.definitions.get(pointer);
-    return target?.payload ? wholeText(target.payload) : undefined;
-  }
-  return structure.payload ? wholeText(structure.payload) : undefined;
+  const note =
+    pointer !== null && pointer !== 'VOID' ? analysis.xrefs.definitions.get(pointer) : structure;
+  return note && proseField(note, label, structure.span.line);
 }
 
 function section(title: string, fields: DetailField[]): DetailSection[] {
@@ -450,6 +478,11 @@ export function recordDetails(
   const media: DetailField[] = [];
   const identifiers: DetailField[] = [];
 
+  if (record.tag === 'NOTE' || record.tag === 'SNOTE') {
+    const note = proseField(record, kind);
+    if (note) notes.push(note);
+  }
+
   for (const structure of record.children) {
     const tag = structure.tag;
     if (DRAWN_BY_THE_GRAPH.has(tag)) continue;
@@ -468,17 +501,8 @@ export function recordDetails(
     }
 
     if (tag === 'NOTE' || tag === 'SNOTE') {
-      const text = noteText(analysis, structure);
-      if (text) {
-        notes.push({
-          label,
-          value: text,
-          block: isBlock(text),
-          ...(looksLikeMarkup(structure, text) ? { html: true } : {}),
-          ...(escapeDepth(text) > 0 ? { escapeDepth: escapeDepth(text) } : {}),
-          line,
-        });
-      }
+      const note = noteField(analysis, structure, label);
+      if (note) notes.push(note);
       continue;
     }
 
@@ -515,18 +539,14 @@ export function recordDetails(
         line,
       });
 
-      const text = child(child(structure, 'DATA') ?? structure, 'TEXT')?.payload;
-      if (text) {
-        const whole = wholeText(text);
+      const text = child(child(structure, 'DATA') ?? structure, 'TEXT');
+      const transcription =
+        text && proseField(text, fr ? `Texte de la ${label.toLowerCase()}` : `${label} text`, line);
+      if (transcription)
         sources.push({
-          label: fr ? `Texte de la ${label.toLowerCase()}` : `${label} text`,
-          value: whole,
-          block: isBlock(whole) || whole.length > 200,
-          ...(MARKUP.test(whole) || escapeDepth(whole) > 0 ? { html: true } : {}),
-          ...(escapeDepth(whole) > 0 ? { escapeDepth: escapeDepth(whole) } : {}),
-          line,
+          ...transcription,
+          block: transcription.block || transcription.value.length > 200,
         });
-      }
       continue;
     }
 
@@ -596,6 +616,16 @@ export function recordDetails(
         value: structure.payload ? firstLine(structure.payload) : '',
         line,
       });
+      continue;
+    }
+
+    const prose = PROSE_TAGS.has(tag) ? proseField(structure, label) : undefined;
+    if (prose) {
+      const context =
+        tag === 'DSCR' && !prose.block
+          ? valueOf(analysis, { ...structure, payload: null }, options.locale)
+          : '';
+      facts.push(context ? { ...prose, value: prose.value + ' · ' + context } : prose);
       continue;
     }
 
@@ -698,44 +728,34 @@ export function documentDetails(analysis: Analysis, options: { locale?: string }
         if (structure.tag === 'NAME') continue;
 
         if (structure.tag === 'NOTE' || structure.tag === 'SNOTE') {
-          const text = noteText(analysis, structure);
-          if (text) {
-            notes.push({
-              label: fr ? 'Note de l’auteur' : 'Submitter note',
-              value: text,
-              block: isBlock(text),
-              line: structure.span.line,
-            });
-          }
+          const note = noteField(analysis, structure, fr ? 'Note de l’auteur' : 'Submitter note');
+          if (note) notes.push(note);
           continue;
         }
 
         if (!structure.payload) continue;
-        submitter.push({
-          label: tagLabel(
-            model,
-            structure.tag,
-            analysis.validation.resolutions.get(structure)?.slug,
-            options.locale,
-          ),
-          value: wholeText(structure.payload),
-          block: isBlock(structure.payload),
-          line: structure.span.line,
-        });
+        const label = tagLabel(
+          model,
+          structure.tag,
+          analysis.validation.resolutions.get(structure)?.slug,
+          options.locale,
+        );
+        const prose = PROSE_TAGS.has(structure.tag) ? proseField(structure, label) : undefined;
+        submitter.push(
+          prose ?? {
+            label,
+            value: wholeText(structure.payload),
+            block: isBlock(structure.payload),
+            line: structure.span.line,
+          },
+        );
       }
     }
 
     for (const structure of head.children) {
       if (structure.tag !== 'NOTE' && structure.tag !== 'SNOTE') continue;
-      const text = noteText(analysis, structure);
-      if (text) {
-        notes.push({
-          label: fr ? 'Note du fichier' : 'File note',
-          value: text,
-          block: isBlock(text),
-          line: structure.span.line,
-        });
-      }
+      const note = noteField(analysis, structure, fr ? 'Note du fichier' : 'File note');
+      if (note) notes.push(note);
     }
   }
 
