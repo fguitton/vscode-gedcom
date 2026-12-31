@@ -70,6 +70,8 @@ const workerOutput = { outputOptions: { entryFileNames: '[name].js' } };
  */
 const conditions = (platform: 'node' | 'browser') => ({
   inputOptions: {
+    // tsdown otherwise defaults CommonJS output to Node even for web workers.
+    platform,
     resolve: {
       conditionNames: [platform, 'import', 'require', 'default'],
     },

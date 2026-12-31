@@ -66,21 +66,27 @@ export default defineConfig({
       // Regenerate the committed grammar from the pinned spec registry.
       grammar: {
         command: 'node --experimental-strip-types packages/grammar/src/build.ts',
-        input: ['vendor/registries/**', 'packages/grammar/src/**'],
-        output: ['syntaxes/gedcom.tmLanguage.json'],
+        cache: {
+          input: ['vendor/registries/**', 'packages/grammar/src/**'],
+          output: ['syntaxes/gedcom.tmLanguage.json'],
+        },
       },
       // Regenerate the equinox table from the vendored snapshot.
       equinoxes: {
         command: 'node --experimental-strip-types packages/core/scripts/build-equinoxes.ts',
-        input: ['vendor/calendrier/**', 'packages/core/scripts/build-equinoxes.ts'],
-        output: ['packages/core/src/equinoxes.generated.ts'],
+        cache: {
+          input: ['vendor/calendrier/**', 'packages/core/scripts/build-equinoxes.ts'],
+          output: ['packages/core/src/equinoxes.generated.ts'],
+        },
       },
       // Regenerate the parser's embedded specification model. Embedded rather
       // than read from disk because packages/core must run in a browser worker.
       spec: {
         command: 'node --experimental-strip-types packages/core/scripts/build-spec.ts',
-        input: ['vendor/registries/**', 'packages/core/scripts/**'],
-        output: ['packages/core/src/spec/model.generated.ts'],
+        cache: {
+          input: ['vendor/registries/**', 'packages/core/scripts/**'],
+          output: ['packages/core/src/spec/model.generated.ts'],
+        },
       },
       // Bundle both extension hosts. Four outputs; see tsdown.config.ts.
       // `bundle` is kept as an alias because nothing else in the repo is called
@@ -94,8 +100,10 @@ export default defineConfig({
           "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
           'tsdown',
         ],
-        input: ['packages/*/src/**', 'test/web/**', 'tsdown.config.ts'],
-        output: ['dist/**'],
+        cache: {
+          input: ['packages/*/src/**', 'test/web/**', 'tsdown.config.ts'],
+          output: ['dist/**'],
+        },
       },
       bundle: {
         command: 'vp run build',
@@ -103,14 +111,18 @@ export default defineConfig({
       // Render the grammar through real theme palettes, to look at.
       preview: {
         command: 'node --experimental-strip-types packages/grammar/scripts/preview.ts',
-        input: ['syntaxes/**', 'packages/grammar/src/themes.ts', 'packages/grammar/scripts/**'],
-        output: ['dist/preview/**'],
+        cache: {
+          input: ['syntaxes/**', 'packages/grammar/src/themes.ts', 'packages/grammar/scripts/**'],
+          output: ['dist/preview/**'],
+        },
       },
       // Integration tests in a real VS Code. These cover what unit tests
       // cannot: that the manifest wires up and the bundles actually load.
       'test:vscode': {
         command: 'vscode-test --label stable',
-        input: ['dist/**', 'test/integration/**', 'package.json'],
+        cache: {
+          input: ['dist/**', 'test/integration/**', 'package.json'],
+        },
       },
       // The same tests against Insiders, which is where bug reports come from
       // and which no test here had ever run against. Deliberately outside
