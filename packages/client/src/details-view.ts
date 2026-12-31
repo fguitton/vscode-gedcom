@@ -15,6 +15,7 @@ import {
   documentDetails,
   isGedcomX,
   recordDetails,
+  toDataUrl,
   webUrl,
   type Details,
 } from '@vscode-gedcom/core';
@@ -24,6 +25,7 @@ import {
   Range,
   Selection as EditorSelection,
   TextEditorRevealType,
+  UIKind,
   Uri,
   window,
   workspace,
@@ -51,6 +53,7 @@ const NOTE_FORMAT = 'gedcom.details.noteFormat';
 type NoteFormat = 'text' | 'html';
 
 type PanelMessage =
+  | { readonly type: 'previewLoaded' }
   | { readonly type: 'ready' }
   | { readonly type: 'reveal'; readonly line: number }
   | { readonly type: 'open'; readonly url: string }
@@ -118,6 +121,7 @@ export class GedcomDetailsViewProvider implements WebviewViewProvider {
 
     view.webview.onDidReceiveMessage((message: PanelMessage) => {
       if (message.type === 'ready') this.refresh();
+      else if (message.type === 'previewLoaded') this.previewLoaded = true;
       else if (message.type === 'reveal') void this.reveal(message.line);
       else if (message.type === 'open') void this.open(message.url);
       else if (message.type === 'format') {
@@ -165,9 +169,17 @@ export class GedcomDetailsViewProvider implements WebviewViewProvider {
     return this.lastShown;
   }
 
+  private revision = 0;
+  previewLoaded = false;
   private lastShown: string | undefined;
 
   refresh(): void {
+    void this.render();
+  }
+
+  private async render(): Promise<void> {
+    const revision = ++this.revision;
+    this.previewLoaded = false;
     if (!this.view?.visible) return;
 
     const { uri, xref } = this.selection.current;
@@ -243,6 +255,26 @@ export class GedcomDetailsViewProvider implements WebviewViewProvider {
     };
 
     const webview = this.view.webview;
+    // Webviews cannot reliably fetch virtual archive entries from a web workspace.
+    // Read only the selected record's images through the registered GEDZIP provider.
+    const embedded = new Map<string, string>();
+    if (env.uiKind === UIKind.Web && document.uri.scheme === 'gdz' && previewsEnabled()) {
+      const { archiveUri } = parseGdzUri(document.uri);
+      for (const section of details.sections) {
+        for (const { url, mediaType } of section.fields) {
+          if (!url || webUrl(url) || !mediaType?.startsWith('image/') || embedded.has(url))
+            continue;
+          try {
+            const bytes = await workspace.fs.readFile(toGdzUri(archiveUri, url));
+            embedded.set(url, toDataUrl(bytes, url));
+          } catch {
+            // An absent entry must not hide the other fields or previews.
+          }
+          if (revision !== this.revision || this.view?.webview !== webview) return;
+        }
+      }
+    }
+
     const resolvedDetails: Details = {
       ...details,
       sections: details.sections.map((section) => ({
@@ -251,7 +283,7 @@ export class GedcomDetailsViewProvider implements WebviewViewProvider {
           if (!field.url) return field;
           return {
             ...field,
-            url: resolveResourceUri(webview, document.uri, field.url),
+            url: embedded.get(field.url) ?? resolveResourceUri(webview, document.uri, field.url),
             rawUrl: field.url,
           };
         }),
@@ -326,7 +358,7 @@ function shell(previews: boolean, bundle: Record<string, string> = {}, cspSource
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy"
-      content="${contentSecurityPolicy({ nonce: id, images: previews, cspSource })}">
+      content="${contentSecurityPolicy({ nonce: id, images: previews, dataImages: previews && env.uiKind === UIKind.Web, cspSource })}">
 
 <style nonce="${id}">
   :root {
@@ -790,11 +822,16 @@ function shell(previews: boolean, bundle: Record<string, string> = {}, cspSource
     const targetUrl = field.rawUrl || field.url;
     const image = document.createElement('img');
     image.className = 'thumb';
-    image.loading = 'lazy';
+    // Chromium can defer lazy images indefinitely inside a nested webview.
+    if (!${env.uiKind === UIKind.Web}) image.loading = 'lazy';
+    image.referrerPolicy = 'no-referrer';
     image.alt = field.label;
     image.title = 'Open ' + targetUrl;
     image.addEventListener('click', () => openExternally(targetUrl));
     image.addEventListener('error', () => { image.classList.add('broken'); });
+    image.addEventListener('load', () => {
+      if (image.isConnected && image.naturalWidth) vscode.postMessage({ type: 'previewLoaded' });
+    });
     image.src = field.url;
     return image;
   }

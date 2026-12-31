@@ -180,6 +180,31 @@ suite('the graph panel under the web content security policy', () => {
     await vscode.commands.executeCommand('gedcom.details.focus');
   });
 
+  test('decodes a portrait from a GEDZIP in a virtual workspace', async () => {
+    const root = vscode.workspace.workspaceFolders?.[0]?.uri;
+    ok(root, 'expected the fixtures workspace');
+    const archive = vscode.Uri.joinPath(root, 'archive/mixed-formats.gdz');
+    await vscode.commands.executeCommand('gedcom.openGdz', archive);
+    const editor = vscode.window.activeTextEditor;
+    ok(editor?.document.uri.scheme === 'gdz', 'expected the archive dataset to open');
+    const document = editor.document;
+    const person = document.positionAt(document.getText().indexOf('Marie /Curie/'));
+    editor.selection = new vscode.Selection(person, person);
+    await vscode.commands.executeCommand('gedcom.details.focus');
+    const hooks = vscode.extensions.getExtension<{
+      detailsPreviewLoaded(): boolean;
+      detailsShowing(): string | undefined;
+    }>(EXTENSION_ID)?.exports;
+    ok(hooks, 'expected the extension test hooks');
+    for (let i = 0; i < 60; i++) {
+      if (hooks.detailsPreviewLoaded()) return;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    throw new Error(
+      'portrait did not load for ' + hooks.detailsShowing() + ' on ' + archive.scheme,
+    );
+  });
+
   test('the commands are registered', async () => {
     const all = await vscode.commands.getCommands(true);
     for (const command of ['gedcom.showGraph', 'gedcom.showReferences']) {

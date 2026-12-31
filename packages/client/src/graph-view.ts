@@ -1529,6 +1529,7 @@ export interface GedcomTestHooks {
   readonly graphVisible: () => boolean;
   readonly graphShowing: () => { focus: string | null; nodes: number } | undefined;
   readonly graphDrawn: () => { focus: string | null; nodes: number } | undefined;
+  readonly detailsPreviewLoaded: () => boolean;
   readonly detailsShowing: () => string | undefined;
 }
 
@@ -1709,6 +1710,7 @@ export function registerGraphView(context: ExtensionContext, log: Log): GedcomTe
     graphVisible: () => provider.visible,
     graphShowing: () => provider.showing,
     graphDrawn: () => provider.drawn,
+    detailsPreviewLoaded: () => details.previewLoaded,
     detailsShowing: () => details.showing,
   };
 }
