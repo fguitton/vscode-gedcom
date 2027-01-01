@@ -3,15 +3,23 @@
 This project adheres to [Keep a Changelog](https://keepachangelog.com/) and
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.16.0]
 
 ### Added
 
 - A GEDCOM X JSON provenance view in the Graph panel. Follow source, evidence and analysis links and navigate to the original JSON objects.
+- View freeform fields as plain text, Markdown or HTML in Details, or open them in an untitled editor using any installed VS Code language.
+
+### Changed
+
+- The Tree panel is now called Graph. Choose Family tree, Ancestor fan chart or Provenance. Only the family tree shows direction controls.
 
 ### Fixed
 
 - GEDCOM X citations appear as citations in Details. Previously the extension displayed citation text as the source author.
+- Shared notes respect their declared format, including HTML escaped by an exporter.
+- Image previews work for GEDZIP archives and remote images in VS Code for the Web.
+- Syntax highlighting distinguishes unknown tags from standard GEDCOM tags.
 
 ## [0.15.1]
 
