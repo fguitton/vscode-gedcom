@@ -90,8 +90,8 @@ describe('classification is faithful to the specification', () => {
     expect(await scopeOfTag('0 TRLR', 'TRLR')).toBe('keyword.control.envelope.gedcom');
   });
 
-  it('still marks extension and unknown tags distinctly', async () => {
-    expect(await scopeOfTag('1 _UID x', '_UID')).toBe('entity.name.tag.extension.gedcom');
-    expect(await scopeOfTag('1 ZZTOP x', 'ZZTOP')).toBe('entity.name.tag.unknown.gedcom');
+  it('recognises tags from both GEDCOM generations', async () => {
+    expect(await scopeOfTag('1 RFN x', 'RFN')).toBe('entity.name.tag.gedcom');
+    expect(await scopeOfTag('1 EXID x', 'EXID')).toBe('entity.name.tag.administrative.gedcom');
   });
 });

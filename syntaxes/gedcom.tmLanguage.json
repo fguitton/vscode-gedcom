@@ -390,6 +390,10 @@
 		"tag": {
 			"patterns": [
 				{
+					"match": "\\b(?:CONC|CONT)\\b",
+					"name": "keyword.control.continuation.gedcom"
+				},
+				{
 					"match": "\\b(?:CHAR|DEST|FORM|GEDC|HEAD|SCHMA|TAG|TRLR|VERS)\\b",
 					"name": "keyword.control.envelope.gedcom"
 				},
@@ -422,12 +426,12 @@
 					"name": "entity.name.tag.gedcom"
 				},
 				{
-					"match": "_[A-Za-z0-9_]*",
+					"match": "\\bCOMM\\b|_[A-Za-z0-9_]*",
 					"name": "entity.name.tag.extension.gedcom"
 				},
 				{
 					"match": "[A-Za-z][A-Za-z0-9_]*",
-					"name": "entity.name.tag.unknown.gedcom"
+					"name": "invalid.illegal.tag.unknown.gedcom"
 				}
 			]
 		},

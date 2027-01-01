@@ -20,6 +20,7 @@
 
 import {
   calendars,
+  continuationTags,
   dateKeywords,
   epochs,
   months,
@@ -171,6 +172,7 @@ const DATE_TAGS = ['DATE', 'SDATE'];
 // --- capture helpers --------------------------------------------------------
 
 const levelCapture = { name: 'constant.numeric.integer.level.gedcom' };
+const continuationCapture = { name: 'keyword.control.continuation.gedcom' };
 const tagCapture = { patterns: [{ include: '#tag' }] };
 const xrefDefCapture = { patterns: [{ include: '#xref-definition' }] };
 const xrefRefCapture = { patterns: [{ include: '#xref-reference' }] };
@@ -243,10 +245,10 @@ export function buildGrammar(): Grammar {
         patterns: [
           {
             name: 'meta.line.continuation.gedcom',
-            match: `^${INDENT}${LEVEL}${D}(CONC|CONT)(?:${DP}${PAYLOAD})?$`,
+            match: `^${INDENT}${LEVEL}${D}(${continuationTags.join('|')})(?:${DP}${PAYLOAD})?$`,
             captures: {
               '2': levelCapture,
-              '3': { name: 'keyword.control.continuation.gedcom' },
+              '3': continuationCapture,
               '4': payloadCapture,
             },
           },
@@ -409,19 +411,20 @@ export function buildGrammar(): Grammar {
        * and Primer distinguishes fewer roots than a VS Code theme does, so each
        * class sits under a different root rather than a different sub-scope.
        *
-       * Unknown tags are scoped distinctly but never as errors: an undocumented
-       * tag is a portability concern, not a syntax error, and SCHMA-documented
-       * extensions cannot be recognised lexically at all.
+       * A separate scope root gives unknown tags a distinct colour in common
+       * themes. Underscore-prefixed extensions and PAF's legacy COMM tag have
+       * their own scope.
        */
       tag: {
         patterns: [
+          { match: alternation(continuationTags), ...continuationCapture },
           ...CLASS_SCOPES.map(([tagClass, name]) => ({
             match: alternation(TAGS_BY_CLASS[tagClass]),
             name,
           })).filter((rule) => rule.match.length > 8),
           { match: alternation(TAGS_BY_CLASS.other), name: 'entity.name.tag.gedcom' },
-          { match: '_[A-Za-z0-9_]*', name: 'entity.name.tag.extension.gedcom' },
-          { match: '[A-Za-z][A-Za-z0-9_]*', name: 'entity.name.tag.unknown.gedcom' },
+          { match: '\\bCOMM\\b|_[A-Za-z0-9_]*', name: 'entity.name.tag.extension.gedcom' },
+          { match: '[A-Za-z][A-Za-z0-9_]*', name: 'invalid.illegal.tag.unknown.gedcom' },
         ],
       },
 

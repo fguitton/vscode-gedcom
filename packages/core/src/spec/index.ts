@@ -71,6 +71,8 @@ export function resolveSubstructure(
 
 /** True when the tag appears anywhere in the vocabulary, in any context. */
 export function isKnownTag(model: SpecModel, tag: string): boolean {
+  if (model === MODELS['7.0']) return VOCABULARIES['7.0'].has(tag);
+  if (model === MODELS['5.5.1']) return VOCABULARIES['5.5.1'].has(tag);
   return Object.values(model.tags).includes(tag);
 }
 
@@ -234,7 +236,7 @@ export function isExtensionTag(tag: string): boolean {
  * nothing for the reader to fix.
  */
 export function isVendorTag(tag: string): boolean {
-  return tag in VENDOR_TAGS && !isExtensionTag(tag);
+  return Object.hasOwn(VENDOR_TAGS, tag) && !isExtensionTag(tag);
 }
 
 /** Every tag a model knows, in any context. */

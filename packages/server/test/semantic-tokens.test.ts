@@ -6,6 +6,8 @@
  * regular expression can answer.
  */
 
+import { readFileSync } from 'node:fs';
+
 import { describe, expect, it } from 'vitest';
 
 import { analyzeDocument, semanticTokens, semanticTokensLegend } from '../src/features.ts';
@@ -61,6 +63,59 @@ function tokenAt(source: string, needle: string): Decoded {
   throw new Error(`No token covering ${needle}`);
 }
 
+describe('tag vocabulary', () => {
+  it('highlights all Step tags in the numbered-list fixture without adding diagnostics', () => {
+    const source = readFileSync(
+      new URL('../../../fixtures/malformed/numbered-list.ged', import.meta.url),
+      'utf8',
+    );
+    const analysis = analyzeDocument(source);
+    const lines = source.split(/\r?\n/);
+    const unknownTokens = decode(semanticTokens(analysis)).filter((t) => t.type === 'unknownTag');
+
+    expect(unknownTokens).toHaveLength(9_000);
+    expect(
+      unknownTokens.every((t) => lines[t.line]?.slice(t.start, t.start + t.length) === 'Step'),
+    ).toBe(true);
+    expect(analysis.diagnostics.map((d) => d.code)).toEqual(['nesting-too-deep', 'unknown-tag']);
+    expect(tokenAt(source, 'NAME')).toMatchObject({
+      type: 'property',
+      modifiers: ['defaultLibrary', 'individual'],
+    });
+  });
+
+  it('keeps known tags in unsupported contexts and recognizes extensions', () => {
+    const source = [
+      '0 HEAD',
+      '1 GEDC',
+      '2 VERS 7.0',
+      '0 @F1@ FAM',
+      '1 NAME Invalid context',
+      '1 _CUSTOM Extension',
+      '1 COMM Legacy extension',
+      '0 TRLR',
+    ].join('\n');
+
+    expect(analyzeDocument(source).diagnostics.some((d) => d.code === 'tag-not-allowed-here')).toBe(
+      true,
+    );
+    expect(tokenAt(source, 'NAME')).toMatchObject({ type: 'property', modifiers: ['family'] });
+    expect(tokenAt(source, '_CUSTOM').type).toBe('macro');
+    expect(tokenAt(source, 'COMM').type).toBe('macro');
+  });
+
+  it('lets TextMate color explicit CONT and CONC tags', () => {
+    const source = '0 HEAD\n1 NOTE first\n2 CONT second\n2 CONC third\n0 TRLR';
+    const analysis = analyzeDocument(source);
+    const note = analysis.document.structures.find((s) => s.tag === 'NOTE');
+
+    expect(note?.continuationLines).toEqual([2, 3]);
+    expect(decode(semanticTokens(analysis)).filter((t) => t.line === 2 || t.line === 3)).toEqual(
+      [],
+    );
+  });
+});
+
 describe('tags removed by the target version', () => {
   const v7 = ['0 HEAD', '1 GEDC', '2 VERS 7.0', '0 @I1@ INDI', '1 RFN 12345', '0 TRLR', ''].join(
     '\n',
@@ -69,7 +124,10 @@ describe('tags removed by the target version', () => {
   it('marks a 5.5.1-only tag deprecated inside a 7.0 file', () => {
     // RFN was replaced by EXID in 7.0. It is not merely unknown — it had a
     // meaning this version dropped, and themes strike deprecated tokens through.
-    expect(tokenAt(v7, 'RFN').modifiers).toContain('deprecated');
+    expect(tokenAt(v7, 'RFN')).toMatchObject({
+      type: 'property',
+      modifiers: ['deprecated', 'individual'],
+    });
   });
 
   it('leaves the same tag alone in a 5.5.1 file', () => {
@@ -82,14 +140,20 @@ describe('tags removed by the target version', () => {
       '0 TRLR',
       '',
     ].join('\n');
-    expect(tokenAt(v5, 'RFN').modifiers).not.toContain('deprecated');
+    expect(tokenAt(v5, 'RFN')).toMatchObject({
+      type: 'property',
+      modifiers: ['defaultLibrary', 'individual'],
+    });
   });
 
   it('marks a 7.0-only tag deprecated inside a 5.5.1 file', () => {
     const v5 = ['0 HEAD', '1 GEDC', '2 VERS 5.5.1', '0 @I1@ INDI', '1 EXID x', '0 TRLR', ''].join(
       '\n',
     );
-    expect(tokenAt(v5, 'EXID').modifiers).toContain('deprecated');
+    expect(tokenAt(v5, 'EXID')).toMatchObject({
+      type: 'property',
+      modifiers: ['deprecated', 'individual'],
+    });
   });
 
   it('does not mark a tag both versions share', () => {

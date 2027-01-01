@@ -134,6 +134,7 @@ export {
   enumValuesOf,
   isExtensionTag,
   isKnownTag,
+  isVendorTag,
   isRemovedInVersion,
   glossOf,
   removalNote,

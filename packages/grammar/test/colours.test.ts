@@ -11,10 +11,20 @@
  * page to look at.
  */
 
+import { readFileSync } from 'node:fs';
+
 import { describe, expect, it } from 'vitest';
 
+import manifest from '../../../package.json' with { type: 'json' };
+
 import { resolve, THEMES } from '../src/themes.ts';
-import { tokenize } from './tokenizer.ts';
+import { leafScope, tokenize } from './tokenizer.ts';
+
+const numberedList = readFileSync(
+  new URL('../../../fixtures/malformed/numbered-list.ged', import.meta.url),
+  'utf8',
+);
+const [nameLine, stepLine] = numberedList.split(/\r?\n/).slice(4, 6);
 
 /** Semantic class to a line exercising it, and the tag to sample. */
 const SAMPLES: readonly (readonly [string, string, string])[] = [
@@ -32,6 +42,19 @@ async function colourOf(line: string, tag: string, theme: (typeof THEMES)[number
   const token = tokens.find((t) => t.startIndex <= column && column < t.endIndex)!;
   return resolve(token.scopes, theme).color;
 }
+
+it('maps the unknown semantic token to the same scope as TextMate', async () => {
+  const tokens = await tokenize(stepLine!);
+  const step = tokens.find((token) => token.text === 'Step');
+  const gedcomScopes = manifest.contributes.semanticTokenScopes.find(
+    (entry) => entry.language === 'gedcom',
+  );
+
+  expect(manifest.contributes.semanticTokenTypes).toContainEqual(
+    expect.objectContaining({ id: 'unknownTag' }),
+  );
+  expect(gedcomScopes?.scopes.unknownTag).toEqual([leafScope(step!)]);
+});
 
 describe.each(THEMES.map((t) => [t.name, t] as const))('%s', (_name, theme) => {
   it('gives every semantic class its own colour', async () => {
@@ -59,6 +82,14 @@ describe.each(THEMES.map((t) => [t.name, t] as const))('%s', (_name, theme) => {
     const definition = await colourOf('0 @I1@ INDI', 'I1', theme);
     const reference = await colourOf('1 FAMS @F1@', 'F1', theme);
     expect(definition).not.toBe(reference);
+  });
+
+  it('gives Step and NAME distinct colours in the numbered-list fixture', async () => {
+    const knownTag = await colourOf(nameLine!, 'NAME', theme);
+    const unknownTag = await colourOf(stepLine!, 'Step', theme);
+
+    expect(unknownTag).not.toBe(knownTag);
+    expect(unknownTag).not.toBe(theme.foreground);
   });
 
   it('keeps payload text distinct from the tag introducing it', async () => {

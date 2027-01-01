@@ -99,6 +99,12 @@
         "path": "./snippets/gedcom.json"
       }
     ],
+    "semanticTokenTypes": [
+      {
+        "id": "unknownTag",
+        "description": "An unrecognized GEDCOM tag."
+      }
+    ],
     "semanticTokenScopes": [
       {
         "language": "gedcom",
@@ -107,7 +113,10 @@
             "entity.name.tag.gedcom"
           ],
           "property": [
-            "entity.name.tag.unknown.gedcom"
+            "entity.name.tag.gedcom"
+          ],
+          "unknownTag": [
+            "invalid.illegal.tag.unknown.gedcom"
           ],
           "macro": [
             "entity.name.tag.extension.gedcom"

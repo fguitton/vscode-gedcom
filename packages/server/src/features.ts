@@ -17,7 +17,9 @@ import {
   fullSpan,
   glossOf,
   isExtensionTag,
+  isKnownTag,
   isRemovedInVersion,
+  isVendorTag,
   modelFor,
   payloadOf,
   tagLabel,
@@ -545,12 +547,21 @@ export function completion(
 // --- semantic tokens --------------------------------------------------------
 
 /**
- * Semantic tokens carry what a regular expression cannot know: whether a tag is
- * valid *in this position*, and whether a pointer resolves. The TextMate grammar
- * only ever sees a flat vocabulary.
+ * Semantic tokens use the document's vocabulary, tag context, and pointer
+ * resolution. The TextMate grammar uses the combined vocabulary from all versions.
  */
 export const semanticTokensLegend: SemanticTokensLegend = {
-  tokenTypes: ['number', 'property', 'macro', 'class', 'variable', 'keyword', 'string', 'operator'],
+  tokenTypes: [
+    'number',
+    'property',
+    'macro',
+    'class',
+    'variable',
+    'keyword',
+    'string',
+    'operator',
+    'unknownTag',
+  ],
   tokenModifiers: [
     'declaration',
     'defaultLibrary',
@@ -608,6 +619,7 @@ export function semanticTokens(analysis: Analysis): number[] {
   const raw: RawToken[] = [];
   const tint = recordModifiers(analysis);
   const lines = splitLines(analysis.text);
+  const model = modelFor(analysis.version);
 
   for (const structure of analysis.document.structures) {
     const resolution = analysis.validation.resolutions.get(structure);
@@ -629,17 +641,18 @@ export function semanticTokens(analysis: Analysis): number[] {
       });
     }
 
-    // A tag the target version removed is not merely unknown: it had a meaning
-    // that this version dropped. Themes render `deprecated` struck through,
-    // which is exactly the signal wanted when migrating a file.
-    const removed = isRemovedInVersion(analysis.version, structure.tag);
+    const tag = structure.tag;
+    const extension = isExtensionTag(tag) || isVendorTag(tag);
+    const removed = isRemovedInVersion(analysis.version, tag);
+    const known = removed || isKnownTag(model, tag);
+    const type = extension ? 'macro' : known ? 'property' : 'unknownTag';
 
     raw.push({
       line: structure.tagSpan.line,
       start: structure.tagSpan.start,
       length: structure.tagSpan.end - structure.tagSpan.start,
-      type: isExtensionTag(structure.tag) ? TYPE['macro']! : TYPE['property']!,
-      // The distinguishing bit: resolved means "legal here", not merely "a real tag".
+      type: TYPE[type]!,
+      // defaultLibrary still signals a standard tag resolved in this context.
       modifiers:
         (resolution?.slug ? MOD['defaultLibrary']! : 0) |
         (removed ? MOD['deprecated']! : 0) |

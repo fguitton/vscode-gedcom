@@ -29,7 +29,8 @@ describe('line structure', () => {
 
   it('distinguishes extension tags from unknown tags', async () => {
     expect(await scopeOf('1 _UID 4F2A', '_UID')).toBe('entity.name.tag.extension.gedcom');
-    expect(await scopeOf('1 ZZTOP something', 'ZZTOP')).toBe('entity.name.tag.unknown.gedcom');
+    expect(await scopeOf('1 COMM comment', 'COMM')).toBe('entity.name.tag.extension.gedcom');
+    expect(await scopeOf('1 ZZTOP something', 'ZZTOP')).toBe('invalid.illegal.tag.unknown.gedcom');
   });
 
   it('recognises an extension tag on a record line', async () => {
@@ -40,6 +41,9 @@ describe('line structure', () => {
   it('scopes CONT and CONC as continuations, not ordinary tags', async () => {
     expect(await scopeOf('2 CONT more text', 'CONT')).toBe('keyword.control.continuation.gedcom');
     expect(await scopeOf('2 CONC more text', 'CONC')).toBe('keyword.control.continuation.gedcom');
+    expect(await scopeOf('0 @X@ CONT more text', 'CONT')).toBe(
+      'keyword.control.continuation.gedcom',
+    );
   });
 
   it('keeps significant leading whitespace inside a CONT payload', async () => {
