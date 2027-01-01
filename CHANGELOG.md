@@ -3,6 +3,16 @@
 This project adheres to [Keep a Changelog](https://keepachangelog.com/) and
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- A GEDCOM X JSON provenance view in the Graph panel. Follow source, evidence and analysis links and navigate to the original JSON objects.
+
+### Fixed
+
+- GEDCOM X citations appear as citations in Details. Previously the extension displayed citation text as the source author.
+
 ## [0.15.1]
 
 ### Fixed
@@ -62,7 +72,7 @@ Comprehensive French internationalization, same-sex union support with gender an
 - **Full French localization & internationalization architecture.** Comprehensive French
   language support across the extension, localized via VS Code L10N bundles and core i18n
   formatters:
-  - **Tree view & graph edges:** Localized relationship labels (`Mariés en ...`, `Mariées en ...`,
+  - **Graph view & graph edges:** Localized relationship labels (`Mariés en ...`, `Mariées en ...`,
     `Époux`, `Épouses`, `Père`, `Mère`, `Fils`, `Fille`, `Frère`, `Sœur`, `Fratrie`).
   - **Details panel:** Localized section titles (_Faits_, _Notes_, _Sources_, _Médias_, _Identifiants_,
     _Contenu_, _Auteur_, _Fichier_), record nouns (_Individu_, _Famille_), enums (_Masculin_, _Féminin_),
@@ -98,7 +108,7 @@ Interactive relationship trail deselect button and keyboard shortcut, enriched d
 ### Added
 
 - **Relationship path deselect button & shortcut.** Added a conditional "Clear Path"
-  toolbar button in the Tree view and wired the <kbd>Esc</kbd> key to deselect active
+  toolbar button in the Graph view and wired the <kbd>Esc</kbd> key to deselect active
   relationship trails, un-dimming all relatives and restoring the default tree view.
 - **Enriched documentation & visual feature showcase.** Added screenshots and guides for
   kinship path highlighting, 5-generation circular ancestor fan charts, life event timelines,
@@ -118,7 +128,7 @@ Relationship calculator with kinship path highlighting, 5-generation circular an
   dynamically expands tree traversal beyond default depth limits to display the full
   line of descent, highlighting connected relatives and intervening parent-child/spouse
   edges in golden glow while dimming unrelated individuals and auto-framing the path.
-- **Circular ancestor fan chart view.** $240^\circ$ radial fan chart in the Tree panel
+- **Circular ancestor fan chart view.** $240^\circ$ radial fan chart in the Graph panel
   rendering up to 5 generations of direct paternal and maternal ancestors with Ahnentafel
   numbering, standalone SVG vector export (`fan-chart-<xref>-<name>.svg`), smooth zoom/pan,
   and wedge path highlighting.
@@ -135,7 +145,7 @@ Relationship calculator with kinship path highlighting, 5-generation circular an
 
 ## [0.11.0]
 
-Genealogical plausibility diagnostics with automated quick fixes, one-click GEDCOM 5.5.1 to 7.0 modernizer, tree graph SVG export with concrete theme baking, and refined tree panel controls.
+Genealogical plausibility diagnostics with automated quick fixes, one-click GEDCOM 5.5.1 to 7.0 modernizer, tree graph SVG export with concrete theme baking, and refined graph panel controls.
 
 ### Added
 
@@ -364,7 +374,7 @@ exporter's name, and what a reader can no longer see through it.
 
 ### Fixed
 
-- **The toolbar button did not open the tree panel** ([#5]). The editor title bar
+- **The toolbar button did not open the graph panel** ([#5]). The editor title bar
   passes the resource and its own `{groupId, editorIndex}` context; read as the
   code lens's `(uri, line)`, that revealed the editor at a nonsense position and
   never opened the panel.

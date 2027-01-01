@@ -107,15 +107,19 @@ export function describeNothingOnScreen(context: {
   );
 }
 
-/** What the tree panel is doing, for a report and for the log. */
+/** What the graph panel is doing, for a report and for the log. */
 export function describePanel(
   visible: boolean,
   drawn: { focus: string | null; nodes: number } | undefined,
 ): string {
-  if (!visible) return 'Tree not on screen';
-  if (!drawn) return 'Tree on screen, nothing drawn yet';
-  if (drawn.focus === null) return 'Tree on screen, drawing nothing';
-  return `Tree on screen, drawing @${drawn.focus}@ with ${drawn.nodes} nodes`;
+  if (!visible) return 'Graph not on screen';
+  if (!drawn) return 'Graph on screen, nothing drawn yet';
+  if (drawn.focus === null) {
+    return drawn.nodes > 0
+      ? `Graph on screen, showing provenance with ${drawn.nodes} nodes`
+      : 'Graph on screen, drawing nothing';
+  }
+  return `Graph on screen, drawing @${drawn.focus}@ with ${drawn.nodes} nodes`;
 }
 
 export interface Diagnostics {

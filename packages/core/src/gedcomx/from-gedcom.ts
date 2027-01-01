@@ -59,6 +59,21 @@ export function gedcomToGedcomX(input: Document | string): Gedcomx {
   const relationships: Relationship[] = [];
   const sourceDescriptions: SourceDescription[] = [];
   const agents: Agent[] = [];
+  const sourceAuthors = new Map<string, Agent>();
+  const ids = new Set(doc.records.map((record) => stripAt(record.xref)));
+  const head = doc.records.find((record) => record.tag === 'HEAD');
+  const submitter = head && stripAt(findChild(head, 'SUBM')?.payload);
+
+  function authorId(name: string): string {
+    const existing = sourceAuthors.get(name)?.id;
+    if (existing) return existing;
+    let index = sourceAuthors.size + 1;
+    while (ids.has(`source-author-${index}`)) index++;
+    const id = `source-author-${index}`;
+    ids.add(id);
+    sourceAuthors.set(name, { id, names: [{ value: name }] });
+    return id;
+  }
 
   for (const record of doc.records) {
     if (record.tag === 'INDI') {
@@ -208,10 +223,14 @@ export function gedcomToGedcomX(input: Document | string): Gedcomx {
       const sourceId = stripAt(record.xref);
       const titl = findChild(record, 'TITL')?.payload;
       const auth = findChild(record, 'AUTH')?.payload;
+      const notes = findChildren(record, 'NOTE').flatMap(({ payload }) =>
+        payload ? [{ text: payload }] : [],
+      );
       sourceDescriptions.push({
         id: sourceId,
         titles: titl ? [{ value: titl }] : undefined,
-        citation: auth || undefined,
+        authors: auth ? [{ resource: `#${authorId(auth)}` }] : undefined,
+        notes: notes.length ? notes : undefined,
       });
     } else if (record.tag === 'SUBM') {
       const agentId = stripAt(record.xref);
@@ -223,8 +242,10 @@ export function gedcomToGedcomX(input: Document | string): Gedcomx {
     }
   }
 
+  agents.push(...sourceAuthors.values());
   return {
     attribution: {
+      ...(submitter ? { contributor: { resource: `#${submitter}` } } : {}),
       changeMessage: 'Exported from vscode-gedcom',
       created: Date.now(),
     },

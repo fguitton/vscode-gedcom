@@ -195,6 +195,8 @@ export interface Analysis {
   readonly format?: FileFormat;
   /** Exact line spans of entities in original source file (used for GEDCOM X cursor/record mapping). */
   readonly entitySpans?: readonly EntitySpan[];
+  /** Native provenance from the original GEDCOM X JSON, before GEDCOM 7 conversion. */
+  readonly provenance?: GedcomXProvenanceGraph;
 }
 
 export interface AnalyzeOptions {
@@ -208,8 +210,13 @@ import {
   detectGedcomXFormat,
   gedcomXToGedcom7,
   computeGedcomXEntitySpans,
+  parseGedcomXJson,
   type EntitySpan,
+  type GedcomXProvenanceGraph,
 } from './gedcomx/index.ts';
+import { indexJsonLocations } from './gedcomx/json-spans.ts';
+import { gedcomXProvenanceOf } from './gedcomx/provenance.ts';
+import { gedcomXJsonEntitySpans } from './gedcomx/spans.ts';
 export * from './gedcomx/index.ts';
 
 /** Full analysis of a GEDCOM stream, from raw bytes to diagnostics. */
@@ -229,9 +236,17 @@ export function analyze(bytes: Uint8Array, options: AnalyzeOptions = {}): Analys
  * the decoding. Version detection still runs, over the text's own bytes.
  */
 export function analyzeText(text: string, options: AnalyzeOptions = {}): Analysis {
-  const gxFormat = isGedcomX(text) ? detectGedcomXFormat(text) : null;
-  const entitySpans = gxFormat ? computeGedcomXEntitySpans(text, gxFormat) : undefined;
-  const actualText = gxFormat ? gedcomXToGedcom7(text) : text;
+  const gxFormat = detectGedcomXFormat(text);
+  const gxJson = gxFormat === 'json' ? parseGedcomXJson(text) : undefined;
+  const locations = gxJson ? indexJsonLocations(text) : undefined;
+  const entitySpans =
+    gxJson && locations
+      ? gedcomXJsonEntitySpans(gxJson, locations)
+      : gxFormat === 'xml'
+        ? computeGedcomXEntitySpans(text, gxFormat)
+        : undefined;
+  const provenance = gxJson && locations ? gedcomXProvenanceOf(gxJson, locations) : undefined;
+  const actualText = gxFormat ? gedcomXToGedcom7(gxJson ?? text) : text;
   const detected =
     options.version !== undefined
       ? options.version
@@ -293,6 +308,7 @@ export function analyzeText(text: string, options: AnalyzeOptions = {}): Analysi
     diagnostics,
     format,
     entitySpans,
+    ...(provenance ? { provenance } : {}),
   };
 }
 

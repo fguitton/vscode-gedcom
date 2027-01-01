@@ -17,6 +17,7 @@ import {
   recordAt,
   type Direction,
   type Graph,
+  type SourceSpan,
 } from '@vscode-gedcom/core';
 import {
   commands,
@@ -42,6 +43,12 @@ import { getClientBundle, t } from './l10n.ts';
 import type { Log } from './log.ts';
 import { contentSecurityPolicy } from './policy.ts';
 import {
+  layoutProvenance,
+  provenanceScript,
+  provenanceStyles,
+  type ProvenanceGraph,
+} from './provenance-view.ts';
+import {
   describeFile,
   describeInvocation,
   describeNothingOnScreen,
@@ -51,14 +58,38 @@ import { SelectionStore, subjectEditor } from './selection.ts';
 
 export const GRAPH_VIEW_ID = 'gedcom.graph';
 
-export type TreeViewMode = Direction | 'fan';
+type ConventionalMode = Direction | 'fan';
+export type GraphViewMode = ConventionalMode | 'tree' | 'provenance';
+
+function isGenealogyDoc(doc?: { languageId: string; getText: () => string }): boolean {
+  return !!doc && (doc.languageId === 'gedcom' || isGedcomX(doc.getText()));
+}
+
+function graphEditor(preferred?: Uri): TextEditor | undefined {
+  const active = window.activeTextEditor;
+  if (isGenealogyDoc(active?.document)) return active;
+  return (
+    window.visibleTextEditors.find(
+      (editor) =>
+        editor.document.uri.toString() === preferred?.toString() && isGenealogyDoc(editor.document),
+    ) ??
+    subjectEditor() ??
+    window.visibleTextEditors.find((editor) => isGenealogyDoc(editor.document))
+  );
+}
 
 /** Messages from the webview: a node was clicked, or a control was used. */
 type PanelMessage =
   | { readonly type: 'ready' }
   | { readonly type: 'reveal'; readonly line: number }
+  | {
+      readonly type: 'revealProvenance';
+      readonly revision: number;
+      readonly target: 'node' | 'edge';
+      readonly key: string;
+    }
   | { readonly type: 'select'; readonly xref: string }
-  | { readonly type: 'direction'; readonly value: TreeViewMode }
+  | { readonly type: 'direction'; readonly value: GraphViewMode }
   | { readonly type: 'clearPath' }
   | { readonly type: 'drew'; readonly focus: string | null; readonly nodes: number }
   | {
@@ -75,7 +106,17 @@ export class GedcomGraphViewProvider implements WebviewViewProvider {
   /**
    * Which way through the generations to travel, or circular fan chart mode.
    */
-  private direction: TreeViewMode = 'both';
+  private direction: ConventionalMode = 'both';
+  private familyDirection: Direction = 'both';
+  private provenanceMode = false;
+  private provenanceRevision = 0;
+  private provenanceDocument:
+    | {
+        readonly uri: Uri;
+        readonly version: number;
+        readonly graph: ProvenanceGraph;
+      }
+    | undefined;
   private activePath: string[] | undefined;
   private readonly selection: SelectionStore;
   private readonly log: Log;
@@ -130,17 +171,23 @@ export class GedcomGraphViewProvider implements WebviewViewProvider {
 
     view.webview.onDidReceiveMessage((message: PanelMessage) => {
       if (message.type === 'ready') {
-        this.update(subjectEditor());
+        this.provenanceDocument = undefined;
+        this.update();
       } else if (message.type === 'reveal') void this.reveal(message.line);
-      else if (message.type === 'select') {
+      else if (message.type === 'revealProvenance') {
+        const source = this.provenanceDocument;
+        if (!source || message.revision !== this.provenanceRevision) return;
+        const entries = message.target === 'node' ? source.graph.nodes : source.graph.edges;
+        const span = entries.find(({ key }) => key === message.key)?.span;
+        if (span) void this.revealProvenance(source, span);
+      } else if (message.type === 'select') {
         // Recentre on whoever was clicked, without touching the editor.
         this.selection.set({ uri: this.documentUri, xref: message.xref });
       } else if (message.type === 'direction') {
-        this.direction = message.value;
-        this.update(subjectEditor());
+        this.setGraphMode(message.value);
       } else if (message.type === 'clearPath') {
         this.activePath = undefined;
-        this.update(subjectEditor());
+        this.update();
       } else if (message.type === 'drew') {
         this.lastAcked = { focus: message.focus, nodes: message.nodes };
       } else if (message.type === 'export') {
@@ -155,28 +202,39 @@ export class GedcomGraphViewProvider implements WebviewViewProvider {
           });
           if (saveUri) {
             await workspace.fs.writeFile(saveUri, new TextEncoder().encode(message.data));
-            void window.showInformationMessage(`Exported tree to ${saveUri.fsPath}`);
+            void window.showInformationMessage(`Exported SVG to ${saveUri.fsPath}`);
           }
         })();
       }
     });
 
     view.onDidChangeVisibility(() => {
-      this.log.debug(`Tree view ${view.visible ? 'shown' : 'hidden'}`);
-      if (view.visible) this.update(subjectEditor());
+      this.log.debug(`Graph view ${view.visible ? 'shown' : 'hidden'}`);
+      if (view.visible) this.update();
     });
 
     // The panel is thrown away whenever it is hidden, and a panel that is not
     // there is showing nothing.
     view.onDidDispose(() => {
       if (this.view !== view) return;
-      this.log.debug('Tree view disposed');
+      this.log.debug('Graph view disposed');
       this.view = undefined;
       this.lastDrawn = undefined;
       this.lastAcked = undefined;
+      this.provenanceDocument = undefined;
     });
 
-    this.update(subjectEditor());
+    this.update();
+  }
+
+  setGraphMode(mode: GraphViewMode, editor?: TextEditor): void {
+    if (mode === 'tree') mode = this.familyDirection;
+    this.provenanceMode = mode === 'provenance';
+    if (mode !== 'provenance') {
+      this.direction = mode;
+      if (mode !== 'fan') this.familyDirection = mode;
+    }
+    this.update(editor);
   }
 
   /**
@@ -185,10 +243,20 @@ export class GedcomGraphViewProvider implements WebviewViewProvider {
    * Recorded as well as sent: `showing` answers what is on screen, and an empty
    * panel is one of the answers.
    */
-  private nothing(reason: 'no-document' | 'not-a-person' | 'failed'): void {
+  private nothing(
+    reason: 'no-document' | 'not-a-person' | 'failed',
+    provenanceAvailable = false,
+  ): void {
+    this.provenanceDocument = undefined;
+    if (!provenanceAvailable) this.provenanceMode = false;
     this.lastDrawn = { focus: null, nodes: 0 };
-    this.log.debug(`Tree drew nothing (${reason})`);
-    void this.view?.webview.postMessage({ type: 'empty', reason });
+    this.log.debug(`Graph drew nothing (${reason})`);
+    void this.view?.webview.postMessage({
+      type: 'empty',
+      reason,
+      direction: this.direction,
+      provenanceAvailable,
+    });
   }
 
   /**
@@ -199,9 +267,9 @@ export class GedcomGraphViewProvider implements WebviewViewProvider {
    * keeps whatever it last drew, says nothing, and there is nothing in the log
    * to say why. Every failure is caught, named and shown in the panel itself.
    */
-  update(editor: TextEditor | undefined): void {
+  update(editor?: TextEditor): void {
     try {
-      this.draw(editor);
+      this.draw(editor ?? graphEditor(this.documentUri));
     } catch (failure) {
       this.log.error(`Could not draw the tree: ${String(failure)}`);
       this.nothing('failed');
@@ -220,8 +288,7 @@ export class GedcomGraphViewProvider implements WebviewViewProvider {
         ? workspace.textDocuments.find(
             (candidate) => candidate.uri.toString() === chosen.uri?.toString(),
           )
-        : undefined) ??
-      subjectEditor()?.document;
+        : undefined);
 
     if (!document || (document.languageId !== 'gedcom' && !isGedcomX(document.getText()))) {
       this.documentUri = undefined;
@@ -232,6 +299,29 @@ export class GedcomGraphViewProvider implements WebviewViewProvider {
     this.documentUri = document.uri;
 
     const analysis = analysisOf(document);
+    const provenance = analysis.format === 'gedcomx-json' ? analysis.provenance : undefined;
+    const provenanceAvailable = provenance !== undefined;
+    if (this.provenanceMode && provenance) {
+      if (this.provenanceDocument?.graph === provenance) return;
+      this.provenanceRevision++;
+      this.provenanceDocument = {
+        uri: document.uri,
+        version: document.version,
+        graph: provenance,
+      };
+      this.lastDrawn = { focus: null, nodes: provenance.nodes.length };
+      void this.view.webview.postMessage({
+        type: 'provenance',
+        direction: 'provenance',
+        provenanceAvailable,
+        graph: layoutProvenance(provenance),
+        revision: this.provenanceRevision,
+      });
+      return;
+    }
+    this.provenanceMode = false;
+    this.provenanceDocument = undefined;
+
     const isDrawable = (xref: string | null): boolean => {
       const tag = xref === null ? undefined : analysis.xrefs.definitions.get(xref)?.tag;
       return tag === 'INDI' || tag === 'FAM';
@@ -251,7 +341,7 @@ export class GedcomGraphViewProvider implements WebviewViewProvider {
     // is a lone box with no generation and no relationships; the details panel
     // is where that record has something to say.
     if (focus !== null && !isDrawable(focus)) {
-      this.nothing('not-a-person');
+      this.nothing('not-a-person', provenanceAvailable);
       return;
     }
 
@@ -265,6 +355,7 @@ export class GedcomGraphViewProvider implements WebviewViewProvider {
         type: 'fanchart',
         fanChart,
         direction: 'fan',
+        provenanceAvailable,
       });
       return;
     }
@@ -288,6 +379,7 @@ export class GedcomGraphViewProvider implements WebviewViewProvider {
       type: 'graph',
       graph: serialize(graph),
       direction: this.direction,
+      provenanceAvailable,
     });
 
     if (this.activePath) {
@@ -300,13 +392,14 @@ export class GedcomGraphViewProvider implements WebviewViewProvider {
 
   public highlightPath(path: string[], focusXref?: string): void {
     this.activePath = path;
+    this.provenanceMode = false;
     if (this.direction === 'fan') {
-      this.direction = 'both';
+      this.direction = this.familyDirection = 'both';
     }
     if (focusXref) {
       this.selection.set({ uri: this.documentUri, xref: focusXref });
     }
-    this.update(subjectEditor());
+    this.update();
     if (this.view) {
       void this.view.webview.postMessage({
         type: 'highlightPath',
@@ -317,7 +410,7 @@ export class GedcomGraphViewProvider implements WebviewViewProvider {
 
   public clearPath(): void {
     this.activePath = undefined;
-    this.update(subjectEditor());
+    this.update();
     if (this.view) {
       void this.view.webview.postMessage({
         type: 'highlightPath',
@@ -337,6 +430,23 @@ export class GedcomGraphViewProvider implements WebviewViewProvider {
 
     const position = new Range(line, 0, line, 0);
     editor.selection = new Selection(position.start, position.start);
+    editor.revealRange(position, TextEditorRevealType.InCenterIfOutsideViewport);
+  }
+
+  private async revealProvenance(
+    source: NonNullable<typeof this.provenanceDocument>,
+    span: SourceSpan,
+  ): Promise<void> {
+    const document = await workspace.openTextDocument(source.uri);
+    if (this.provenanceDocument !== source || document.version !== source.version) return;
+    const editor = await window.showTextDocument(document, {
+      viewColumn: ViewColumn.Active,
+      preserveFocus: false,
+    });
+    if (document.version !== source.version) return;
+
+    const position = new Range(span.line, span.start, span.line, span.end);
+    editor.selection = new Selection(position.start, position.end);
     editor.revealRange(position, TextEditorRevealType.InCenterIfOutsideViewport);
   }
 }
@@ -394,6 +504,7 @@ function shell(bundle: Record<string, string> = {}): string {
     line-height: 1.4;
   }
   #controls {
+    flex-wrap: wrap;
     flex-shrink: 0;
     display: flex;
     align-items: center;
@@ -402,7 +513,8 @@ function shell(bundle: Record<string, string> = {}): string {
     border-bottom: 1px solid var(--vscode-panel-border, transparent);
     background: var(--vscode-sideBar-background, var(--vscode-editor-background));
   }
-  #direction-select {
+  #controls select {
+    max-width: 100%;
     font-family: inherit;
     font-size: calc(var(--vscode-font-size) * .85);
     color: var(--vscode-dropdown-foreground, var(--vscode-foreground));
@@ -413,7 +525,7 @@ function shell(bundle: Record<string, string> = {}): string {
     cursor: pointer;
     outline: none;
   }
-  #direction-select:focus {
+  #controls select:focus {
     border-color: var(--vscode-focusBorder);
   }
   .btn-group {
@@ -590,15 +702,20 @@ function shell(bundle: Record<string, string> = {}): string {
     text-anchor: middle;
     dominant-baseline: central;
   }
+  ${provenanceStyles}
 </style>
 </head>
 <body>
-<div id="controls" role="toolbar" aria-label="Tree controls">
-  <select id="direction-select" title="${t('Direction of branch traversal / View mode')}">
-    <option value="both">${t('Both')}</option>
-    <option value="ancestors">${t('Ancestors')}</option>
-    <option value="descendants">${t('Descendants')}</option>
-    <option value="fan">${t('Circular Fan')}</option>
+<div id="controls" role="toolbar" aria-label="${t('Graph controls')}">
+  <select id="view-select" aria-label="${t('Graph view')}" title="${t('Graph view')}">
+    <option value="tree">${t('Family tree')}</option>
+    <option value="fan">${t('Ancestor fan chart')}</option>
+    <option value="provenance" hidden disabled>${t('Provenance')}</option>
+  </select>
+  <select id="direction-select" aria-label="${t('Family tree direction')}" title="${t('Family tree direction')}">
+    <option value="both">${t('Ancestors and descendants')}</option>
+    <option value="ancestors">${t('Ancestors only')}</option>
+    <option value="descendants">${t('Descendants only')}</option>
   </select>
   <button type="button" id="btn-clear-path" style="display: none;" title="${t('Clear Highlighted Relationship Path (Esc)')}" aria-label="${t('Clear Path')}">
     <svg viewBox="0 0 16 16"><path d="M4.646 4.646a.5.5 0 0 1 .708 0L8 7.293l2.646-2.647a.5.5 0 0 1 .708.708L8.707 8l2.647 2.646a.5.5 0 0 1-.708.708L8 8.707l-2.646 2.647a.5.5 0 0 1-.708-.708L7.293 8 4.646 5.354a.5.5 0 0 1 0-.708z"/></svg>
@@ -606,13 +723,15 @@ function shell(bundle: Record<string, string> = {}): string {
   </button>
   <span style="flex: 1"></span>
   <div class="btn-group">
+    <button type="button" id="btn-zoom-out" aria-label="${t('Zoom Out')}" title="${t('Zoom Out')}" hidden>−</button>
+    <button type="button" id="btn-zoom-in" aria-label="${t('Zoom In')}" title="${t('Zoom In')}" hidden>+</button>
     <button type="button" id="btn-fit" title="${t('Zoom to Fit (Fit all nodes in view)')}" aria-label="${t('Zoom to Fit')}">
       <svg viewBox="0 0 16 16"><path d="M3 3h3v1.5H4.5V6H3V3zm7 0h3v3h-1.5V4.5H10V3zm3 7v3h-3v-1.5h1.5V10H13zm-7 3H3v-3h1.5v1.5H6V13z"/></svg>
     </button>
     <button type="button" id="btn-reset" title="${t('Reset View (100% Zoom & Recenter)')}" aria-label="${t('Reset View')}">
       <svg viewBox="0 0 16 16"><path d="M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2zm0 1.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zM8 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/></svg>
     </button>
-    <button type="button" id="btn-export-svg" title="${t('Export Tree as SVG')}" aria-label="${t('Export Tree as SVG')}">
+    <button type="button" id="btn-export-svg" title="${t('Export graph as SVG')}" aria-label="${t('Export graph as SVG')}">
       <svg viewBox="0 0 16 16"><path d="M8.5 1.5v7.293l2.146-2.147.708.708L8 10.707 4.646 7.354l.708-.708L7.5 8.793V1.5h1zM2 12.5h12v1.5H2v-1.5z"/></svg>
       <span>SVG</span>
     </button>
@@ -675,6 +794,8 @@ function shell(bundle: Record<string, string> = {}): string {
   function truncate(text, max) {
     return text.length > max ? text.slice(0, max - 1) + '…' : text;
   }
+
+  ${provenanceScript}
 
   function renderFanChart(fanChart) {
     currentFanChart = fanChart;
@@ -1212,6 +1333,7 @@ function shell(bundle: Record<string, string> = {}): string {
   }
 
   document.getElementById('btn-fit')?.addEventListener('click', () => {
+    if (currentProvenance) return fitProvenance();
     if (currentFanChart) {
       svg.setAttribute('viewBox', '0 0 800 560');
       svg.style.width = '100%';
@@ -1232,6 +1354,7 @@ function shell(bundle: Record<string, string> = {}): string {
   });
 
   document.getElementById('btn-reset')?.addEventListener('click', () => {
+    if (currentProvenance) return resetProvenance();
     if (currentFanChart) {
       svg.style.width = '';
       svg.style.height = '';
@@ -1250,7 +1373,8 @@ function shell(bundle: Record<string, string> = {}): string {
   });
 
   document.getElementById('btn-export-svg')?.addEventListener('click', () => {
-    if ((!currentGraph && !currentFanChart) || !svg) return;
+    if ((!currentGraph && !currentFanChart && !currentProvenance) || !svg) return;
+    if (currentProvenance && !currentProvenance.nodes.length) return;
 
     // Resolve computed colors from active VS Code theme
     const style = window.getComputedStyle(document.body);
@@ -1269,10 +1393,11 @@ function shell(bundle: Record<string, string> = {}): string {
     const font = style.getPropertyValue('--vscode-font-family').trim() || 'system-ui, -apple-system, sans-serif';
 
     const isFan = !!currentFanChart;
-    const exportWidth = isFan ? 800 : currentGraph.width;
-    const exportHeight = isFan ? 560 : currentGraph.height;
+    const exportWidth = isFan ? 800 : (currentProvenance || currentGraph).width;
+    const exportHeight = isFan ? 560 : (currentProvenance || currentGraph).height;
 
     const clone = svg.cloneNode(true);
+    clone.removeAttribute('style');
     clone.setAttribute('xmlns', NS);
     clone.setAttribute('width', String(exportWidth));
     clone.setAttribute('height', String(exportHeight));
@@ -1307,7 +1432,13 @@ function shell(bundle: Record<string, string> = {}): string {
     ].join(' ');
 
     const styleEl = document.createElementNS(NS, 'style');
-    styleEl.textContent = css;
+    styleEl.textContent = currentProvenance ? provenanceExportStyles(style, font) : css;
+    if (currentProvenance) {
+      for (const button of clone.querySelectorAll('[tabindex]')) {
+        button.removeAttribute('tabindex');
+        button.removeAttribute('role');
+      }
+    }
     defs.appendChild(styleEl);
     clone.insertBefore(defs, clone.firstChild);
 
@@ -1315,7 +1446,9 @@ function shell(bundle: Record<string, string> = {}): string {
     const bgRect = document.createElementNS(NS, 'rect');
     bgRect.setAttribute('width', '100%');
     bgRect.setAttribute('height', '100%');
-    bgRect.setAttribute('fill', bgColor);
+    bgRect.setAttribute('fill', currentProvenance
+      ? style.getPropertyValue('--vscode-sideBar-background').trim() || bgColor
+      : bgColor);
     defs.after(bgRect);
 
     const serializer = new XMLSerializer();
@@ -1335,7 +1468,9 @@ function shell(bundle: Record<string, string> = {}): string {
     }
 
     let filename = 'tree-export.svg';
-    if (isFan) {
+    if (currentProvenance) {
+      filename = 'gedcomx-provenance.svg';
+    } else if (isFan) {
       const rootNode = currentFanChart.nodes.find((n) => n.ahnentafel === 1);
       const label = rootNode ? rootNode.label : currentFanChart.rootXref || 'fan';
       const sanitized = sanitizeName(label);
@@ -1353,16 +1488,28 @@ function shell(bundle: Record<string, string> = {}): string {
   });
 
   const directionSelect = document.getElementById('direction-select');
-  directionSelect?.addEventListener('change', () => {
-    vscode.postMessage({ type: 'direction', value: directionSelect.value });
-  });
+  const viewSelect = document.getElementById('view-select');
+  const provenanceOption = viewSelect.querySelector('option[value="provenance"]');
+  for (const select of [viewSelect, directionSelect]) {
+    select.addEventListener('change', () => {
+      vscode.postMessage({ type: 'direction', value: select.value });
+    });
+  }
 
   window.addEventListener('message', (event) => {
     const message = event.data;
-    if (message.type === 'graph') {
-      if (directionSelect && message.direction) {
-        directionSelect.value = message.direction;
-      }
+    if (message.direction) {
+      provenanceOption.hidden = provenanceOption.disabled = !message.provenanceAvailable;
+      const tree = ['both', 'ancestors', 'descendants'].includes(message.direction);
+      viewSelect.value = tree ? 'tree' : message.direction;
+      directionSelect.hidden = directionSelect.disabled = !tree;
+      if (tree) directionSelect.value = message.direction;
+      if (message.type !== 'provenance') leaveProvenance();
+    }
+    if (message.type === 'provenance') {
+      renderProvenance(message.graph, message.revision);
+      vscode.postMessage({ type: 'drew', focus: null, nodes: message.graph.nodes.length });
+    } else if (message.type === 'graph') {
       render(message.graph);
       vscode.postMessage({
         type: 'drew',
@@ -1370,9 +1517,6 @@ function shell(bundle: Record<string, string> = {}): string {
         nodes: message.graph.nodes.length,
       });
     } else if (message.type === 'fanchart') {
-      if (directionSelect && message.direction) {
-        directionSelect.value = message.direction;
-      }
       renderFanChart(message.fanChart);
       vscode.postMessage({
         type: 'drew',
@@ -1380,6 +1524,7 @@ function shell(bundle: Record<string, string> = {}): string {
         nodes: message.fanChart.nodes.length,
       });
     } else if (message.type === 'highlightPath') {
+      if (currentProvenance) return;
       const pathSet = new Set((message.path || []).map((x) => String(x).replace(/^@|@$/g, '')));
       activePathSet = pathSet.size > 0 ? pathSet : null;
       if (btnClearPath) {
@@ -1432,6 +1577,8 @@ function shell(bundle: Record<string, string> = {}): string {
         }
       }
     } else if (message.type === 'empty') {
+      currentGraph = null;
+      currentFanChart = null;
       empty.textContent =
         message.reason === 'not-a-person'
           ? 'This record is not a person or a family. Its contents are in the Details panel below.'
@@ -1462,7 +1609,7 @@ async function appears(provider: GedcomGraphViewProvider): Promise<boolean> {
 }
 
 /**
- * Opens the tree panel, and makes sure it is on screen.
+ * Opens the graph panel, and makes sure it is on screen.
  *
  * `<viewId>.focus` is the documented way in and is enough while the view is
  * where it belongs. It is silent about a view the reader has hidden, or moved to
@@ -1475,13 +1622,12 @@ async function reveal(
   editor: TextEditor | undefined,
   log: Log,
 ): Promise<boolean> {
-  // Decided before focusing anything, and from `subjectEditor`: focus moves in
-  // the course of opening the panel, and the active editor moves with it.
-  if (editor?.document.languageId !== 'gedcom') {
+  // Resolve the editor before focusing the panel, which can change the active editor.
+  if (!editor || !isGenealogyDoc(editor.document)) {
     log.warn(
       describeNothingOnScreen({
         visible: window.visibleTextEditors.length,
-        documents: workspace.textDocuments.filter((d) => d.languageId === 'gedcom').length,
+        documents: workspace.textDocuments.filter(isGenealogyDoc).length,
       }),
     );
     void window.showInformationMessage('Open a GEDCOM file to see its tree.');
@@ -1497,7 +1643,7 @@ async function reveal(
 
   await commands.executeCommand(`${GRAPH_VIEW_ID}.focus`);
   if (await appears(provider)) {
-    log.info('Tree panel on screen');
+    log.info('Graph panel on screen');
     return true;
   }
 
@@ -1506,13 +1652,13 @@ async function reveal(
   await commands.executeCommand(`${GRAPH_VIEW_ID}.resetViewLocation`);
   await commands.executeCommand(`${GRAPH_VIEW_ID}.focus`);
   if (await appears(provider)) {
-    log.info('Tree panel on screen after resetting its location');
+    log.info('Graph panel on screen after resetting its location');
     return true;
   }
 
-  log.error('Tree panel could not be shown: the view is hidden, or its container is not shown');
+  log.error('Graph panel could not be shown: the view is hidden, or its container is not shown');
   void window.showWarningMessage(
-    'The GEDCOM Tree could not be shown. Enable it from the panel’s context menu, ' +
+    'The GEDCOM Graph could not be shown. Enable it from the panel’s context menu, ' +
       'or run “View: Reset View Locations”.',
   );
   return false;
@@ -1529,6 +1675,7 @@ export interface GedcomTestHooks {
   readonly graphVisible: () => boolean;
   readonly graphShowing: () => { focus: string | null; nodes: number } | undefined;
   readonly graphDrawn: () => { focus: string | null; nodes: number } | undefined;
+  readonly setGraphMode: (mode: GraphViewMode) => void;
   readonly detailsPreviewLoaded: () => boolean;
   readonly detailsShowing: () => string | undefined;
 }
@@ -1552,9 +1699,6 @@ export function registerGraphView(context: ExtensionContext, log: Log): GedcomTe
    * A key of our own answers the question actually being asked — is there a
    * GEDCOM file open — and does not depend on where focus happens to be.
    */
-  const isGenealogyDoc = (doc?: { languageId: string; getText: () => string }): boolean =>
-    !!doc && (doc.languageId === 'gedcom' || isGedcomX(doc.getText()));
-
   let announced: boolean | undefined;
   const announce = (): void => {
     const documents = workspace.textDocuments.filter((document) => isGenealogyDoc(document)).length;
@@ -1575,7 +1719,7 @@ export function registerGraphView(context: ExtensionContext, log: Log): GedcomTe
     // Anything but a GEDCOM file — including no editor at all, which is what
     // arrives when focus leaves the editor area — leaves the panels on the file
     // the reader can still see.
-    const subject = isGenealogyDoc(editor?.document) ? editor : subjectEditor();
+    const subject = isGenealogyDoc(editor?.document) ? editor : graphEditor(selection.current.uri);
 
     if (!subject) {
       // Nothing on screen is not the same as nothing open: maximising a panel
@@ -1603,7 +1747,7 @@ export function registerGraphView(context: ExtensionContext, log: Log): GedcomTe
   context.subscriptions.push(
     selection,
     selection.onDidChange(() => {
-      provider.update(window.activeTextEditor);
+      provider.update();
       details.refresh();
     }),
     window.registerWebviewViewProvider(DETAILS_VIEW_ID, details, {
@@ -1641,12 +1785,12 @@ export function registerGraphView(context: ExtensionContext, log: Log): GedcomTe
       }
 
       // Captured before anything below moves focus.
-      const editor = subjectEditor();
+      const editor = graphEditor(selection.current.uri);
 
       // Nothing to open means nothing to redraw: a command that declines to act
       // leaves the panel as it found it.
       if (!(await reveal(provider, editor, log))) return;
-      provider.update(editor);
+      provider.setGraphMode('tree', editor);
     }),
     window.registerWebviewViewProvider(GRAPH_VIEW_ID, provider, {
       // The panel is cheap to rebuild from the document, so there is no state
@@ -1663,9 +1807,12 @@ export function registerGraphView(context: ExtensionContext, log: Log): GedcomTe
     }),
 
     workspace.onDidChangeTextDocument((event) => {
-      const editor = subjectEditor();
-      if (editor && event.document === editor.document) {
-        provider.update(editor);
+      const editor = graphEditor(selection.current.uri);
+      if (
+        event.document === editor?.document ||
+        event.document.uri.toString() === selection.current.uri?.toString()
+      ) {
+        provider.update();
         details.refresh();
       }
     }),
@@ -1673,7 +1820,7 @@ export function registerGraphView(context: ExtensionContext, log: Log): GedcomTe
     // the drawing is redone when either does.
     workspace.onDidChangeConfiguration((event) => {
       if (!event.affectsConfiguration('gedcom.graph')) return;
-      provider.update(subjectEditor());
+      provider.update();
     }),
     commands.registerCommand('gedcom.highlightPath', (path: string[], focusXref?: string) => {
       provider.highlightPath(path, focusXref);
@@ -1687,7 +1834,7 @@ export function registerGraphView(context: ExtensionContext, log: Log): GedcomTe
     workspace.onDidOpenTextDocument((document) => {
       announce();
       if (document.languageId === 'gedcom') {
-        followCursor(subjectEditor());
+        followCursor(graphEditor(selection.current.uri));
       }
     }),
     workspace.onDidCloseTextDocument((document) => {
@@ -1699,17 +1846,18 @@ export function registerGraphView(context: ExtensionContext, log: Log): GedcomTe
       if (selection.current.uri?.toString() === document.uri.toString()) {
         selection.set({ uri: undefined, xref: null });
       }
-      followCursor(subjectEditor());
+      followCursor(graphEditor(selection.current.uri));
     }),
   );
 
   announce();
-  followCursor(subjectEditor());
+  followCursor(graphEditor());
 
   return {
     graphVisible: () => provider.visible,
     graphShowing: () => provider.showing,
     graphDrawn: () => provider.drawn,
+    setGraphMode: (mode) => provider.setGraphMode(mode),
     detailsPreviewLoaded: () => details.previewLoaded,
     detailsShowing: () => details.showing,
   };

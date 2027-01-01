@@ -18,6 +18,7 @@ import type { Analysis } from './index.ts';
 import type { Structure } from './cst.ts';
 import { readableDate } from './date.ts';
 import { meaningOf, standalone } from './enums.ts';
+import type { GedcomXProvenanceGraph } from './gedcomx/provenance.ts';
 import { isFrenchLocale, translateEnum, translateSection } from './i18n/index.ts';
 import { describeMediaType, mediaTypeOfPath, resolveMediaType } from './lang.ts';
 import { displayName, parsePersonalName } from './name.ts';
@@ -65,6 +66,8 @@ export interface DetailField {
   readonly escapeDepth?: number;
   /** Line to reveal when the field is activated, where one is meaningful. */
   readonly line?: number;
+  /** UTF-16 column for resources sharing a line in compact JSON. */
+  readonly column?: number;
   /**
    * A resource the field points at, when the file gives one that a viewer could
    * actually open — `http` or `https` only.
@@ -457,6 +460,63 @@ function section(title: string, fields: DetailField[]): DetailSection[] {
   return fields.length > 0 ? [{ title, fields }] : [];
 }
 
+function gedcomXPersonDetails(
+  graph: GedcomXProvenanceGraph,
+  xref: string,
+  locale: string | undefined,
+): { sources: DetailField[]; analysis: DetailField[] } | undefined {
+  const person = graph.nodes.find((node) => node.kind === 'person' && node.xref === xref);
+  if (!person) return undefined;
+  const nodes = new Map(graph.nodes.map((node) => [node.key, node]));
+  const references = new Map<string, (typeof graph.edges)[number][]>();
+  for (const edge of graph.edges) {
+    if (edge.kind !== 'source' && edge.kind !== 'analysis' && edge.kind !== 'evidence') continue;
+    const outgoing = references.get(edge.from);
+    if (outgoing) outgoing.push(edge);
+    else references.set(edge.from, [edge]);
+  }
+  const sources: DetailField[] = [];
+  const analysis: DetailField[] = [];
+  const visited = new Set([person.key]);
+  const cited = new Set<string>();
+  const linked = new Set<string>();
+  const subjects = [person.key];
+  for (const key of subjects) {
+    for (const edge of references.get(key) ?? []) {
+      if (edge.kind === 'evidence' && edge.to && !visited.has(edge.to)) {
+        visited.add(edge.to);
+        subjects.push(edge.to);
+      }
+      if (edge.kind !== 'source' && (edge.kind !== 'analysis' || key !== person.key)) continue;
+      const target = edge.to ? nodes.get(edge.to) : undefined;
+      const identifier = edge.to ?? edge.reference;
+      const seen = edge.kind === 'source' ? cited : linked;
+      if (seen.has(identifier)) continue;
+      seen.add(identifier);
+      const link = target?.about ?? (edge.resolution === 'external' ? edge.reference : undefined);
+      const navigation = {
+        line: target?.span.line ?? edge.span.line,
+        column: target?.span.start ?? edge.span.start,
+        ...(link && webUrl(link) ? { url: link } : {}),
+      };
+      if (edge.kind === 'source') {
+        const label = target?.label ?? 'Source';
+        const values = target?.citations.length
+          ? target.citations
+          : [target?.label ?? edge.reference];
+        sources.push(...values.map((value) => ({ label, value, ...navigation })));
+      } else {
+        analysis.push({
+          label: isFrenchLocale(locale) ? 'Analyse' : 'Analysis',
+          value: target?.label ?? edge.reference,
+          ...navigation,
+        });
+      }
+    }
+  }
+  return { sources, analysis };
+}
+
 /**
  * Everything a record carries, minus what the graph is already showing.
  */
@@ -474,7 +534,11 @@ export function recordDetails(
 
   const facts: DetailField[] = [];
   const notes: DetailField[] = [];
-  const sources: DetailField[] = [];
+  const nativeDetails =
+    record.tag === 'INDI' && analysis.provenance
+      ? gedcomXPersonDetails(analysis.provenance, xref, options.locale)
+      : undefined;
+  const sources: DetailField[] = nativeDetails?.sources ?? [];
   const media: DetailField[] = [];
   const identifiers: DetailField[] = [];
 
@@ -507,6 +571,7 @@ export function recordDetails(
     }
 
     if (tag === 'SOUR') {
+      if (nativeDetails) continue;
       const page = child(structure, 'PAGE')?.payload?.trim();
       const cited = resolve(analysis, structure) ?? structure.payload ?? '';
 
@@ -647,6 +712,10 @@ export function recordDetails(
       ...section(translateSection('Facts', options.locale), facts),
       ...section(translateSection('Notes', options.locale), notes),
       ...section(translateSection('Sources', options.locale), sources),
+      ...section(
+        isFrenchLocale(options.locale) ? 'Analyse' : 'Analysis',
+        nativeDetails?.analysis ?? [],
+      ),
       ...section(translateSection('Media', options.locale), media),
       ...section(translateSection('Identifiers', options.locale), identifiers),
     ],

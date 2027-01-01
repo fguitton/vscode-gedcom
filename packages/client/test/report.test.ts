@@ -133,11 +133,14 @@ describe('what the panels are about', () => {
   });
 
   it('describes the panel in each of its states', () => {
-    expect(describePanel(false, undefined)).toBe('Tree not on screen');
+    expect(describePanel(false, undefined)).toBe('Graph not on screen');
+    expect(describePanel(true, { focus: null, nodes: 13 })).toBe(
+      'Graph on screen, showing provenance with 13 nodes',
+    );
     expect(describePanel(true, undefined)).toContain('nothing drawn yet');
     expect(describePanel(true, { focus: null, nodes: 0 })).toContain('drawing nothing');
     expect(describePanel(true, { focus: 'I9', nodes: 31 })).toBe(
-      'Tree on screen, drawing @I9@ with 31 nodes',
+      'Graph on screen, drawing @I9@ with 31 nodes',
     );
   });
 });
@@ -148,7 +151,7 @@ describe('the diagnostics block', () => {
     environment: ENVIRONMENT,
     settings: [{ key: 'gedcom.graph.depth', value: 4, fallback: 2 }],
     logLevel: 'Info',
-    panel: 'Tree not on screen',
+    panel: 'Graph not on screen',
     recent: ['2026-08-15 11:58:01 [info] Show Tree invoked from the editor title bar'],
   });
 
@@ -163,7 +166,7 @@ describe('the diagnostics block', () => {
 
   it('carries the settings, the panel state and the recent log', () => {
     expect(block).toContain('gedcom.graph.depth=4');
-    expect(block).toContain('Panels: Tree not on screen');
+    expect(block).toContain('Panels: Graph not on screen');
     expect(block).toContain('Show Tree invoked from the editor title bar');
   });
 
@@ -173,7 +176,7 @@ describe('the diagnostics block', () => {
       environment: ENVIRONMENT,
       settings: [],
       logLevel: 'Info',
-      panel: 'Tree not on screen',
+      panel: 'Graph not on screen',
       recent: [],
     });
     expect(quiet).not.toContain('Recent log');

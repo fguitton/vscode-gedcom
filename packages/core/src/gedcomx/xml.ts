@@ -2,6 +2,7 @@
  * Zero-dependency XML parser and serializer for GEDCOM X.
  */
 
+import { resourceReference, sourceReference } from './references.ts';
 import type {
   Agent,
   Attribution,
@@ -321,12 +322,28 @@ export function parseGedcomXXml(xmlText: string): Gedcomx {
 
   // Parse Source Descriptions
   for (const sNode of findChildren(root, 'sourceDescription')) {
+    const citationNodes = findChildren(sNode, 'citation');
+    const citations = citationNodes.flatMap((citation) => {
+      const value = findChild(citation, 'value')?.text;
+      return value ? [{ value, lang: citation.attrs['xml:lang'] }] : [];
+    });
+    const authors = findChildren(sNode, 'author').map(({ attrs }) => ({
+      resource: attrs.resource,
+      resourceId: attrs.resourceId,
+    }));
+    const notes = findChildren(sNode, 'note').flatMap((note) => {
+      const text = findChild(note, 'text')?.text;
+      return text ? [{ text }] : [];
+    });
     sourceDescriptions.push({
       id: sNode.attrs.id,
       about: sNode.attrs.about,
       mediaType: sNode.attrs.mediaType ?? findChild(sNode, 'mediaType')?.text,
       resourceType: sNode.attrs.resourceType ?? findChild(sNode, 'resourceType')?.text,
-      citation: findChild(sNode, 'citation')?.text,
+      citation: citationNodes.find((citation) => citation.text)?.text,
+      ...(citations.length ? { citations } : {}),
+      ...(authors.length ? { authors } : {}),
+      ...(notes.length ? { notes } : {}),
       titles: findChild(sNode, 'title') ? [{ value: findChild(sNode, 'title')!.text }] : undefined,
     });
   }
@@ -452,8 +469,9 @@ export function toGedcomXXml(gedcomx: Gedcomx): string {
 
       if (p.sources) {
         for (const src of p.sources) {
-          if (src.descriptionRef) {
-            lines.push(`    <source descriptionRef="${encodeXmlEntities(src.descriptionRef)}"/>`);
+          const description = sourceReference(src);
+          if (description) {
+            lines.push(`    <source descriptionRef="${encodeXmlEntities(description)}"/>`);
           }
         }
       }
@@ -506,6 +524,20 @@ export function toGedcomXXml(gedcomx: Gedcomx): string {
       }
       if (src.citation) {
         lines.push(`    <citation>${encodeXmlEntities(src.citation)}</citation>`);
+      }
+      for (const citation of src.citations ?? []) {
+        if (!citation.value) continue;
+        const lang = citation.lang ? ` xml:lang="${encodeXmlEntities(citation.lang)}"` : '';
+        lines.push(
+          `    <citation${lang}><value>${encodeXmlEntities(citation.value)}</value></citation>`,
+        );
+      }
+      for (const author of src.authors ?? []) {
+        const resource = resourceReference(author);
+        if (resource) lines.push(`    <author resource="${encodeXmlEntities(resource)}"/>`);
+      }
+      for (const note of src.notes ?? []) {
+        if (note.text) lines.push(`    <note><text>${encodeXmlEntities(note.text)}</text></note>`);
       }
       lines.push('  </sourceDescription>');
     }

@@ -3,6 +3,7 @@
  */
 
 import { detectGedcomXFormat } from './detect.ts';
+import { resourceReference, sourceCitationValues, sourceReference } from './references.ts';
 import { parseGedcomXJson } from './json.ts';
 import type { Fact, Gedcomx, Person, SourceDescription } from './types.ts';
 
@@ -161,16 +162,28 @@ export function gedcomXToGedcom7(input: Gedcomx | string): string {
 
   // Map Agents to XREFs
   const agentIdToXref = new Map<string, string>();
+  const agentNames = new Map<string, string>();
   (doc.agents ?? []).forEach((agent, idx) => {
     const id = agent.id || `U_${idx + 1}`;
     agentIdToXref.set(id, sanitizeXref(id, 'U', idx + 1));
+    const name = agent.names?.find(({ value }) => value)?.value;
+    if (name) agentNames.set(id, name);
   });
+  const authorIds = new Set(
+    (doc.sourceDescriptions ?? []).flatMap((source) =>
+      (source.authors ?? []).map((author) => extractIdFromResource(resourceReference(author))),
+    ),
+  );
+  const submitterId =
+    extractIdFromResource(resourceReference(doc.attribution?.contributor)) ??
+    doc.agents?.find(({ id }) => id && !authorIds.has(id))?.id;
+  const submitterXref = submitterId ? agentIdToXref.get(submitterId) : undefined;
+  if (submitterXref) lines.push(`1 SUBM ${submitterXref}`);
 
-  if (doc.agents && doc.agents.length > 0 && doc.agents[0]?.id) {
-    const firstAgentXref = agentIdToXref.get(doc.agents[0].id);
-    if (firstAgentXref) {
-      lines.push(`1 SUBM ${firstAgentXref}`);
-    }
+  function addSourceText(tag: 'AUTH' | 'NOTE', value: string): void {
+    const [first, ...rest] = value.split(/\r\n?|\n/);
+    lines.push(`1 ${tag}${first ? ' ' + first : ''}`);
+    for (const line of rest) lines.push(`2 CONT${line ? ' ' + line : ''}`);
   }
 
   // 2. Reconstruct Family Unions (FAM records) from pairwise relationships
@@ -446,7 +459,7 @@ export function gedcomXToGedcom7(input: Gedcomx | string): string {
     // Media
     if (person.media) {
       for (const m of person.media) {
-        const refId = extractIdFromResource(m.descriptionRef);
+        const refId = extractIdFromResource(sourceReference(m));
         const srcDesc = refId ? sourceDescriptionMap.get(refId) : null;
         const mUrl = m.about || srcDesc?.about;
         const mType = m.mediaType || srcDesc?.mediaType;
@@ -466,7 +479,7 @@ export function gedcomXToGedcom7(input: Gedcomx | string): string {
     // Sources & Attached Media
     if (person.sources) {
       for (const src of person.sources) {
-        const refId = extractIdFromResource(src.descriptionRef);
+        const refId = extractIdFromResource(sourceReference(src));
         const srcXref = refId ? sourceIdToXref.get(refId) : null;
         if (srcXref) {
           lines.push(`1 SOUR ${srcXref}`);
@@ -538,9 +551,9 @@ export function gedcomXToGedcom7(input: Gedcomx | string): string {
   }
 
   // 5. Emit SOUR / OBJE records
-  for (const src of doc.sourceDescriptions ?? []) {
-    const id = src.id || 'S_1';
-    const xref = sourceIdToXref.get(id) || sanitizeXref(id, 'S', 1);
+  for (const [index, src] of (doc.sourceDescriptions ?? []).entries()) {
+    const id = src.id || `S_${index + 1}`;
+    const xref = sourceIdToXref.get(id) || sanitizeXref(id, 'S', index + 1);
     const isMedia =
       src.resourceType === 'http://gedcomx.org/DigitalArtifact' ||
       src.mediaType?.startsWith('image/') ||
@@ -563,8 +576,14 @@ export function gedcomXToGedcom7(input: Gedcomx | string): string {
       if (src.titles?.[0]?.value) {
         lines.push(`1 TITL ${src.titles[0].value}`);
       }
-      if (src.citation) {
-        lines.push(`1 AUTH ${src.citation}`);
+      const authors = (src.authors ?? []).flatMap((author) => {
+        const id = extractIdFromResource(resourceReference(author));
+        return (id && agentNames.get(id)) || [];
+      });
+      if (authors.length) addSourceText('AUTH', authors.join('; '));
+      for (const citation of sourceCitationValues(src)) addSourceText('NOTE', citation);
+      for (const note of src.notes ?? []) {
+        if (note.text) addSourceText('NOTE', note.text);
       }
       if (src.about) {
         lines.push(`1 FILE ${src.about}`);

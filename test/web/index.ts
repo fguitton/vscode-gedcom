@@ -180,6 +180,41 @@ suite('the graph panel under the web content security policy', () => {
     await vscode.commands.executeCommand('gedcom.details.focus');
   });
 
+  test('renders GEDCOM X provenance in the worker and returns to a GEDCOM tree', async () => {
+    const root = vscode.workspace.workspaceFolders?.[0]?.uri;
+    ok(root, 'expected the fixtures workspace');
+    const document = await vscode.workspace.openTextDocument(
+      vscode.Uri.joinPath(root, 'gedcomx/emma-bocock-provenance.json'),
+    );
+    const editor = await vscode.window.showTextDocument(document);
+    const person = document.positionAt(document.getText().indexOf('Emma /Bocock/'));
+    editor.selection = new vscode.Selection(person, person);
+    await vscode.commands.executeCommand('gedcom.graph.focus');
+    const panel = vscode.extensions.getExtension<{
+      setGraphMode(mode: 'both' | 'provenance'): void;
+      graphDrawn(): { focus: string | null; nodes: number } | undefined;
+    }>(EXTENSION_ID)?.exports;
+    ok(panel, 'expected the extension test hooks');
+    try {
+      panel.setGraphMode('provenance');
+      for (let i = 0; i < 100 && panel.graphDrawn()?.nodes !== 13; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      equal(panel.graphDrawn()?.nodes, 13, 'expected all Emma Bocock provenance resources');
+      const tree = await open(TREE);
+      const john = tree.positionAt(tree.getText().indexOf('John /Smith/'));
+      const active = vscode.window.activeTextEditor;
+      ok(active, 'expected a GEDCOM editor');
+      active.selection = new vscode.Selection(john, john);
+      for (let i = 0; i < 100 && panel.graphDrawn()?.focus !== 'I1'; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      equal(panel.graphDrawn()?.focus, 'I1', 'expected automatic return to the family tree');
+    } finally {
+      panel.setGraphMode('both');
+    }
+  });
+
   test('decodes a portrait from a GEDZIP in a virtual workspace', async () => {
     const root = vscode.workspace.workspaceFolders?.[0]?.uri;
     ok(root, 'expected the fixtures workspace');

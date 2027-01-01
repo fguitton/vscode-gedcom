@@ -184,7 +184,7 @@ describe('diagnostics a reader can send back', () => {
     );
     assert.ok(copied.includes(vscode.version), 'expected the editor version');
     assert.match(copied, /Log level: /);
-    assert.match(copied, /Panels: Tree/);
+    assert.match(copied, /Panels: Graph/);
   });
 
   it('carries what the extension did, not what the file contains', async () => {
@@ -197,7 +197,7 @@ describe('diagnostics a reader can send back', () => {
     const copied = await vscode.env.clipboard.readText();
 
     assert.ok(copied.includes('Show Tree invoked'), `expected the invocation in:\n${copied}`);
-    assert.ok(copied.includes('Tree panel on screen'), 'expected the outcome of opening it');
+    assert.ok(copied.includes('Graph panel on screen'), 'expected the outcome of opening it');
 
     // The fixture's own names, which a public issue must never carry.
     assert.ok(!copied.includes('山田'), 'a personal name reached the diagnostics');
@@ -719,6 +719,33 @@ describe('GEDCOM X JSON and XML support (E2E)', () => {
   const NEGATIVE_PACKAGE = 'gedcomx/negative-controls/package.json';
 
   const NEGATIVE_POM = 'gedcomx/negative-controls/pom.xml';
+
+  it('switches between the Emma Bocock family and the original provenance resources', async () => {
+    const document = await openFixture('gedcomx/emma-bocock-provenance.json');
+    const editor = vscode.window.activeTextEditor;
+    const person = document.positionAt(document.getText().indexOf('Emma /Bocock/'));
+    editor.selection = new vscode.Selection(person, person);
+    await vscode.commands.executeCommand('gedcom.graph.focus');
+    const panel = await hooks();
+    async function expectDrawing(mode, matches) {
+      for (let attempt = 0; attempt < 100; attempt++) {
+        if (matches(panel.graphDrawn())) return;
+        await settle(100);
+      }
+      assert.fail(`Unexpected ${mode} drawing: ${JSON.stringify(panel.graphDrawn())}`);
+    }
+    const family = (drawing) => drawing?.focus === 'I_P_1' && drawing.nodes === 3;
+    panel.setGraphMode('both');
+    await expectDrawing('both', family);
+    try {
+      panel.setGraphMode('provenance');
+      await expectDrawing('provenance', (drawing) => drawing?.nodes === 13);
+      await vscode.commands.executeCommand('gedcom.showGraph');
+      await expectDrawing('family tree after Show Tree', family);
+    } finally {
+      panel.setGraphMode('both');
+    }
+  });
 
   it('provides CodeLenses, summaries, and tree action in GEDCOM X JSON', async () => {
     const document = await openFixture(JSON_TREE);

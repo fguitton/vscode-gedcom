@@ -33,15 +33,29 @@ Draws dynamic generational trees directly in a dedicated side panel. Couples are
 ![Interactive Family Tree with Relationship Path Highlighting](images/tree-path-highlight.png)
 
 - **Kinship Path Highlighting:** Finding a relationship traces and highlights the exact multi-generational line of descent with glowing golden branches, dimming unrelated relatives.
-- **Directional Traversal:** Switch effortlessly between **Both Directions**, **Ancestors Only**, and **Descendants Only**.
+- **Directional Traversal:** Switch effortlessly between **Ancestors and descendants**, **Ancestors only**, and **Descendants only** in the **Family tree** view.
 - **Vector SVG Export:** Export any rendered branch into a standalone SVG with baked theme styles, solid background, and context-aware file naming (`tree-<xref>-<name>.svg`).
 - **Interactive Controls:** Smooth pan, zoom-to-fit, recentering, and one-click code navigation back to any individual or family record.
 
 ---
 
+### GEDCOM X provenance
+
+Open a local GEDCOM X JSON file and select **Provenance** in the **Graph** panel. Follow a conclusion back to the people recorded in a source, inspect its supporting evidence, or jump to the analysis document. Select a node to locate the original object in the editor.
+
+![Emma Bocock’s birth certificate, extracted records, evidence, conclusions and analysis in the Provenance view](images/gedcomx-provenance.png)
+
+Try the [Emma Bocock example](fixtures/gedcomx/emma-bocock-provenance.json). Her birth certificate names Emma and her parents. The extracted person `P-1` describes what the certificate says. The researcher links a separate person `C-1` to that record as evidence and explains the identification in analysis document `D-1`. Only family relationships add relatives to the tree.
+
+The view labels extracted information and follows evidence links to identify research stages. A conclusion label describes the structure of the research, without certifying that it is correct. The example also uses the optional application extension `researchStage` to explicitly mark a conclusion.
+
+Choose **Family tree** to return to the previous family direction, or **Ancestor fan chart** to explore direct ancestors. The provenance view uses the open JSON file and requires no FamilySearch account.
+
+---
+
 ### 🪭 5-Generation Circular Ancestor Fan Chart
 
-Switch the tree view into a **$240^\circ$ Radial Fan Chart** to explore direct paternal and maternal lineages at a glance.
+Switch the Graph panel to **Ancestor fan chart** for a **$240^\circ$ Radial Fan Chart** to explore direct paternal and maternal lineages at a glance.
 
 ![Circular Ancestor Fan Chart](images/fan-chart.png)
 

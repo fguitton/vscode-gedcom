@@ -1,8 +1,8 @@
 {
   "extension.displayName": "GEDCOM",
   "extension.description": "Prise en charge du langage GEDCOM pour VS Code : coloration syntaxique, validation, navigation et arbre généalogique pour GEDCOM 5.5.1, 5.5.5 et FamilySearch GEDCOM 7.",
-  "views.graph.name": "Arbre",
-  "views.graph.contextualTitle": "Arbre GEDCOM",
+  "views.graph.name": "Graphe",
+  "views.graph.contextualTitle": "Graphe GEDCOM",
   "views.details.name": "Détails",
   "views.details.contextualTitle": "Détails GEDCOM",
   "views.gdzExplorer.name": "Archives GEDZIP",
@@ -22,7 +22,7 @@
   "command.mountGdz": "Monter le fichier GEDZIP dans l'explorateur",
   "command.refreshGdzExplorer": "Actualiser l'explorateur GEDZIP",
 
-  "config.graph.depth.markdownDescription": "Nombre de sauts affichés dans le panneau de l'arbre à partir de la fiche sous le curseur.\n\nUne valeur de 1 affiche une personne et ses familles ; 2 inclut également les conjoints, enfants et parents. Au-delà de 3, le voisinage est généralement plus large que ce que le panneau peut afficher utilement.",
+  "config.graph.depth.markdownDescription": "Nombre de sauts affichés dans l'arbre généalogique à partir de la fiche sous le curseur.\n\nUne valeur de 1 affiche une personne et ses familles ; 2 inclut également les conjoints, enfants et parents. Au-delà de 3, le voisinage est généralement plus large que ce que le panneau peut afficher utilement.",
   "config.graph.includeReferences.markdownDescription": "Inclure les sources, notes et médias dans l'arbre aux côtés des membres de la famille.\n\nDésactivé par défaut : une personne bien documentée cite des dizaines de fiches, ce qui encombre l'arbre familial que le panneau a pour but d'afficher.",
   "config.validation.strictness.enumDescriptions.auto": "Suivre la version déclarée par le fichier : strict pour GEDCOM 7, tolérant pour 5.5.x et pour les fichiers trop anciens ou altérés pour être identifiés.",
   "config.validation.strictness.enumDescriptions.strict": "Appliquer strictement les règles de positionnement et de cardinalité sur tous les fichiers, quelle que soit leur version déclarée.",
@@ -31,7 +31,7 @@
   "config.inlayHints.pointers.markdownDescription": "Afficher la cible de chaque référence croisée directement sur la ligne après le pointeur.\n\nUn fichier GEDCOM est constitué principalement d'identifiants, et `1 FAMS @F1@` ne renseigne pas sur la famille visée. Ce paramètre affiche la réponse au bout de la ligne.",
   "config.inlayHints.values.markdownDescription": "Afficher la signification des valeurs codées directement sur la ligne après la valeur.\n\nPrend en charge les valeurs énumérées comme `SEX`, `QUAY` et `PEDI`, ainsi que les étiquettes de langue BCP 47.",
   "config.inlayHints.ages.markdownDescription": "Afficher l'âge de l'individu directement sur la ligne après la date d'un événement.\n\nCalculé par rapport à la date de naissance (`BIRT`) de la fiche, n'apparaît donc que lorsqu'une date de naissance est renseignée.",
-  "config.codeLens.enabled.markdownDescription": "Afficher un résumé au-dessus de chaque fiche : nombre d'individus dépendants, position dans l'arbre et lien vers le panneau de l'arbre.",
+  "config.codeLens.enabled.markdownDescription": "Afficher un résumé au-dessus de chaque fiche : nombre d'individus dépendants, position dans l'arbre et lien vers l'arbre généalogique.",
   "config.details.imagePreviews.markdownDescription": "Afficher une miniature dans le panneau des détails pour les médias accessibles via `http` ou `https`.\n\nDésactiver cette option conserve le lien tout en empêchant toute requête réseau automatique.",
   "config.details.noteFormat.enumDescriptions.text": "Afficher les caractères bruts contenus dans le fichier.",
   "config.details.noteFormat.enumDescriptions.html": "Afficher les notes et autres champs libres reconnus comme HTML. Les autres champs restent en texte brut.",

@@ -64,7 +64,7 @@ markdown.renderer.rules.image = (tokens, index, options, context, renderer) =>
 type PanelMessage =
   | { readonly type: 'previewLoaded' }
   | { readonly type: 'ready' }
-  | { readonly type: 'reveal'; readonly line: number }
+  | { readonly type: 'reveal'; readonly line: number; readonly column?: number }
   | { readonly type: 'open'; readonly url: string }
   | { readonly type: 'format'; readonly value: NoteFormat }
   | {
@@ -146,7 +146,7 @@ export class GedcomDetailsViewProvider implements WebviewViewProvider {
     view.webview.onDidReceiveMessage((message: PanelMessage) => {
       if (message.type === 'ready') this.refresh();
       else if (message.type === 'previewLoaded') this.previewLoaded = true;
-      else if (message.type === 'reveal') void this.reveal(message.line);
+      else if (message.type === 'reveal') void this.reveal(message.line, message.column);
       else if (message.type === 'open') void this.open(message.url);
       else if (message.type === 'format') {
         this.format = noteFormat(message.value);
@@ -391,12 +391,12 @@ export class GedcomDetailsViewProvider implements WebviewViewProvider {
     }
   }
 
-  private async reveal(line: number): Promise<void> {
+  private async reveal(line: number, column = 0): Promise<void> {
     if (!this.uri) return;
 
     const document = await workspace.openTextDocument(this.uri);
     const editor = await window.showTextDocument(document, { preserveFocus: false });
-    const position = new Range(line, 0, line, 0);
+    const position = new Range(line, column, line, column);
     editor.selection = new EditorSelection(position.start, position.start);
     editor.revealRange(position, TextEditorRevealType.InCenterIfOutsideViewport);
   }
@@ -1043,7 +1043,7 @@ function shell(previews: boolean, bundle: Record<string, string> = {}, cspSource
       const list = document.createElement('dl');
       for (const [fieldIndex, field] of section.fields.entries()) {
         const clickable = field.line !== undefined;
-        const go = () => vscode.postMessage({ type: 'reveal', line: field.line });
+        const go = () => vscode.postMessage({ type: 'reveal', line: field.line, column: field.column });
 
         const activate = (element) => {
           if (!clickable) return;

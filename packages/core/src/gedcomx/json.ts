@@ -10,7 +10,7 @@ import type { Gedcomx, Person, Relationship } from './types.ts';
  */
 export function parseGedcomXJson(text: string): Gedcomx {
   const parsed = JSON.parse(text) as unknown;
-  if (!parsed || typeof parsed !== 'object') {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Error('Invalid JSON: root must be an object');
   }
 
@@ -21,7 +21,11 @@ export function parseGedcomXJson(text: string): Gedcomx {
     'persons' in obj ||
     'relationships' in obj ||
     'sourceDescriptions' in obj ||
-    'attribution' in obj
+    'documents' in obj ||
+    'agents' in obj ||
+    'events' in obj ||
+    'places' in obj ||
+    'collections' in obj
   ) {
     return obj as unknown as Gedcomx;
   }

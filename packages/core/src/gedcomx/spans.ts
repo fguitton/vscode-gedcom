@@ -3,6 +3,10 @@
  * in original JSON and XML files.
  */
 
+import { indexJsonLocations, type JsonLocations } from './json-spans.ts';
+import { parseGedcomXJson } from './json.ts';
+import type { Gedcomx } from './types.ts';
+
 export interface EntitySpan {
   readonly startLine: number;
   readonly endLine: number;
@@ -23,7 +27,13 @@ export function computeGedcomXEntitySpans(text: string, format: 'json' | 'xml'):
   if (format === 'xml') {
     return computeXmlSpans(text);
   }
-  return computeJsonSpans(text);
+  let doc: Gedcomx;
+  try {
+    doc = parseGedcomXJson(text);
+  } catch {
+    return [];
+  }
+  return gedcomXJsonEntitySpans(doc, indexJsonLocations(text));
 }
 
 function computeXmlSpans(text: string): EntitySpan[] {
@@ -146,108 +156,25 @@ function computeXmlSpans(text: string): EntitySpan[] {
   return spans;
 }
 
-function computeJsonSpans(text: string): EntitySpan[] {
+export function gedcomXJsonEntitySpans(doc: Gedcomx, location: JsonLocations): EntitySpan[] {
+  const sections = [
+    ['persons', 'INDI', 'I', 'P'],
+    ['relationships', 'FAM', 'F', 'R'],
+    ['sourceDescriptions', 'SOUR', 'S', 'S'],
+    ['agents', 'SUBM', 'U', 'U'],
+  ] as const;
   const spans: EntitySpan[] = [];
-  const lines = text.split(/\r?\n/);
-
-  type SectionType = 'persons' | 'relationships' | 'sourceDescriptions' | 'agents' | null;
-  let currentSection: SectionType = null;
-  let objectDepth = 0;
-  let arrayDepth = 0;
-  let objStartLine = -1;
-  let objLines: string[] = [];
-  let relIndex = 1;
-  let personIndex = 1;
-  let sourceIndex = 1;
-  let agentIndex = 1;
-
-  for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
-    const line = lines[lineIdx]!;
-
-    if (!currentSection) {
-      if (/"persons"\s*:\s*\[/.test(line)) {
-        currentSection = 'persons';
-        arrayDepth = 1;
-      } else if (/"relationships"\s*:\s*\[/.test(line)) {
-        currentSection = 'relationships';
-        arrayDepth = 1;
-      } else if (/"sourceDescriptions"\s*:\s*\[/.test(line)) {
-        currentSection = 'sourceDescriptions';
-        arrayDepth = 1;
-      } else if (/"agents"\s*:\s*\[/.test(line)) {
-        currentSection = 'agents';
-        arrayDepth = 1;
-      }
-    }
-
-    if (currentSection) {
-      for (let c = 0; c < line.length; c++) {
-        const ch = line[c];
-        if (ch === '{') {
-          if (objectDepth === 0) {
-            objStartLine = lineIdx;
-            objLines = [];
-          }
-          objectDepth++;
-        } else if (ch === '}') {
-          objectDepth--;
-          if (objectDepth === 0 && objStartLine !== -1) {
-            objLines.push(line);
-            const objText = objLines.join('\n');
-            const idMatch = /"id"\s*:\s*"([^"]+)"/.exec(objText);
-
-            if (currentSection === 'persons') {
-              const id = idMatch ? idMatch[1]! : `P_${personIndex++}`;
-              spans.push({
-                startLine: objStartLine,
-                endLine: lineIdx,
-                xref: toGedcomXref(id, 'I'),
-                tag: 'INDI',
-              });
-            } else if (currentSection === 'relationships') {
-              const id = idMatch ? idMatch[1]! : `R_${relIndex++}`;
-              spans.push({
-                startLine: objStartLine,
-                endLine: lineIdx,
-                xref: toGedcomXref(id, 'F'),
-                tag: 'FAM',
-              });
-            } else if (currentSection === 'sourceDescriptions') {
-              const id = idMatch ? idMatch[1]! : `S_${sourceIndex++}`;
-              spans.push({
-                startLine: objStartLine,
-                endLine: lineIdx,
-                xref: toGedcomXref(id, 'S'),
-                tag: 'SOUR',
-              });
-            } else if (currentSection === 'agents') {
-              const id = idMatch ? idMatch[1]! : `A_${agentIndex++}`;
-              spans.push({
-                startLine: objStartLine,
-                endLine: lineIdx,
-                xref: toGedcomXref(id, 'U'),
-                tag: 'SUBM',
-              });
-            }
-
-            objStartLine = -1;
-            objLines = [];
-          }
-        } else if (ch === ']') {
-          if (objectDepth === 0) {
-            arrayDepth--;
-            if (arrayDepth <= 0) {
-              currentSection = null;
-            }
-          }
-        }
-      }
-
-      if (objectDepth > 0) {
-        objLines.push(line);
-      }
-    }
+  for (const [section, tag, prefix, defaultPrefix] of sections) {
+    doc[section]?.forEach((entity, index) => {
+      const range = location([section, index]) ?? location([]);
+      if (!range || !entity) return;
+      spans.push({
+        startLine: range.span.line,
+        endLine: range.endLine,
+        tag,
+        xref: toGedcomXref(entity.id || `${defaultPrefix}_${index + 1}`, prefix),
+      });
+    });
   }
-
-  return spans;
+  return spans.sort((a, b) => a.startLine - b.startLine);
 }

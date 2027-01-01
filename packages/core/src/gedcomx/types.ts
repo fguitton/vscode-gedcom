@@ -36,27 +36,41 @@ export interface ResourceReference {
   readonly resourceId?: string;
 }
 
-export interface Person {
+export interface Conclusion {
   readonly id?: string;
+  readonly sources?: SourceCitation[];
+  readonly analysis?: ResourceReference;
+}
+
+export interface EvidenceReference extends ResourceReference {
+  readonly attribution?: Attribution;
+  readonly analysis?: ResourceReference;
+}
+
+export interface Subject extends Conclusion {
   readonly extracted?: boolean;
+  readonly evidence?: EvidenceReference[];
+  /** Explicit research status supplied by an application extension. */
+  readonly researchStage?: 'evidence' | 'hypothesis' | 'conclusion';
+}
+
+export interface Person extends Subject {
   readonly principal?: boolean;
   readonly gender?: Gender;
   readonly names?: Name[];
   readonly facts?: Fact[];
-  readonly sources?: SourceCitation[];
   readonly media?: SourceCitation[];
   readonly notes?: Note[];
   readonly attribution?: Attribution;
   readonly living?: boolean;
 }
 
-export interface Gender {
+export interface Gender extends Conclusion {
   /** Usually 'http://gedcomx.org/Male' | 'http://gedcomx.org/Female' | 'http://gedcomx.org/Unknown' or short 'Male' | 'Female' */
   readonly type?: string;
 }
 
-export interface Name {
-  readonly id?: string;
+export interface Name extends Conclusion {
   /** Usually 'http://gedcomx.org/BirthName', 'http://gedcomx.org/MarriedName', 'http://gedcomx.org/AlsoKnownAs' */
   readonly type?: string;
   readonly preferred?: boolean;
@@ -77,8 +91,7 @@ export interface NamePart {
   readonly qualifiers?: Qualifier[];
 }
 
-export interface Fact {
-  readonly id?: string;
+export interface Fact extends Conclusion {
   /** Fact type URI, e.g. 'http://gedcomx.org/Birth', 'http://gedcomx.org/Death', 'http://gedcomx.org/Marriage' */
   readonly type?: string;
   readonly date?: GedcomxDate;
@@ -107,8 +120,7 @@ export interface Qualifier {
   readonly value?: string;
 }
 
-export interface Relationship {
-  readonly id?: string;
+export interface Relationship extends Subject {
   /** 'http://gedcomx.org/Couple' | 'http://gedcomx.org/ParentChild' | 'http://gedcomx.org/AdoptiveParent' */
   readonly type?: string;
   readonly person1?: ResourceReference;
@@ -116,13 +128,17 @@ export interface Relationship {
   readonly facts?: Fact[];
   readonly attribution?: Attribution;
   readonly notes?: Note[];
-  readonly sources?: SourceCitation[];
 }
 
 export interface SourceDescription {
   readonly id?: string;
   readonly about?: string;
   readonly citation?: string;
+  readonly citations?: TextValue[];
+  readonly authors?: ResourceReference[];
+  readonly sources?: SourceCitation[];
+  readonly componentOf?: SourceCitation;
+  readonly analysis?: ResourceReference;
   readonly mediaType?: string;
   readonly resourceType?: string;
   readonly titles?: TextValue[];
@@ -170,30 +186,30 @@ export interface Address {
   readonly country?: string;
 }
 
-export interface Event {
-  readonly id?: string;
+export interface Event extends Subject {
   readonly type?: string;
   readonly date?: GedcomxDate;
   readonly place?: PlaceReference;
   readonly roles?: EventRole[];
 }
 
-export interface EventRole {
+export interface EventRole extends Conclusion {
   readonly person?: ResourceReference;
   readonly type?: string;
 }
 
-export interface PlaceDescription {
-  readonly id?: string;
+export interface PlaceDescription extends Subject {
   readonly names?: TextValue[];
   readonly type?: string;
   readonly latitude?: number;
   readonly longitude?: number;
 }
 
-export interface Document {
-  readonly id?: string;
+export interface Document extends Conclusion {
   readonly type?: string;
+  readonly extracted?: boolean;
+  readonly title?: string;
+  readonly textType?: string;
   readonly text?: string;
 }
 
